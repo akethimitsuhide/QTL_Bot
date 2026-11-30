@@ -55,6 +55,10 @@ P2PImageMixin）は、気象庁シェープファイル/GeoJSONベースの地�
   speech_queue/mp3_queue/audio_files を使う設計のため、
   この Cog も __init__ で自前のキューを持つ
   （Step1の quake.py と同様、Step2時点ではまだ音声再生の一本化は行わない）。
+- 津波予報（VTSE41）の有効期限（Head.ValidDateTime）: 通知に表示し、期限になったら
+  notify_tsunami_validity_expired で「有効期間が終了しました」と通知・読み上げする
+  （core/tsunami_validity.py）。期限の管理は EventID 単位で、続報で数え直し、注意報・警報へ
+  の切り替えや解除では通知しない。状態は保存しない（再起動で消える）。
 """
 import discord
 from discord.ext import commands, tasks
@@ -78,8 +82,8 @@ from core.config import (
     TSUNAMI_COLOR_MAJOR_WARNING, TSUNAMI_COLOR_WARNING,
     TSUNAMI_COLOR_WATCH, TSUNAMI_COLOR_FORECAST, TSUNAMI_COLOR_UNKNOWN,
     YOMI_TSUNAMI_P2P_ISSUED, YOMI_TSUNAMI_P2P_ISSUED_PLAIN, YOMI_TSUNAMI_P2P_CANCEL,
-    YOMI_TSUNAMI_JMA_ISSUED, YOMI_TSUNAMI_JMA_CANCEL, YOMI_TSUNAMI_COASTAL, YOMI_TSUNAMI_OFFSHORE,
-    YOMI_TSUNAMI_TIDE_TIME,
+    YOMI_TSUNAMI_JMA_ISSUED, YOMI_TSUNAMI_JMA_CANCEL, YOMI_TSUNAMI_JMA_VALIDITY_END,
+    YOMI_TSUNAMI_COASTAL, YOMI_TSUNAMI_OFFSHORE, YOMI_TSUNAMI_TIDE_TIME,
 )
 from core.constants import TSUNAMI_MAP, TSUNAMI_GRADE_ORDER, _tsunami_height_key, format_tsunami_height_value
 from core.tsunami_speech import (
@@ -87,6 +91,10 @@ from core.tsunami_speech import (
     StationHeightTracker, build_coastal_observation_speech, build_offshore_observation_speech,
     build_tide_time_speech,
     obs_grade_from_height, offshore_station_keys, state_from_jma_forecast, state_from_p2p_tsunami,
+)
+from core.tsunami_validity import (
+    ACTION_CANCEL, ACTION_REGISTER, JST, ValidityEntry, ValidityTracker,
+    decide_validity_action, format_valid_spoken, format_valid_until, parse_valid_datetime,
 )
 from core.helpers import truncate_embed_description, format_jma_time
 from core.yomiage import TSUNAMI_DEFAULTS, TSUNAMI_TAGS, TemplateSet
@@ -112,12 +120,16 @@ _YOMI = TemplateSet(
         "TSUNAMI_P2P_CANCEL": YOMI_TSUNAMI_P2P_CANCEL,
         "TSUNAMI_JMA_ISSUED": YOMI_TSUNAMI_JMA_ISSUED,
         "TSUNAMI_JMA_CANCEL": YOMI_TSUNAMI_JMA_CANCEL,
+        "TSUNAMI_JMA_VALIDITY_END": YOMI_TSUNAMI_JMA_VALIDITY_END,
         "TSUNAMI_COASTAL": YOMI_TSUNAMI_COASTAL,
         "TSUNAMI_OFFSHORE": YOMI_TSUNAMI_OFFSHORE,
         "TSUNAMI_TIDE_TIME": YOMI_TSUNAMI_TIDE_TIME,
     },
     warn=logger.warning,
 )
+
+# 有効期限の管理に使う情報名（有効期限が付くのは津波予報だけ）
+WARN_LABEL_FORECAST = "津波予報"
 
 # 津波警報等級の重要度順（高い順）。notify_tsunami の Embed本文組み立てと
 # 読み上げ文言の両方から参照するため、モジュールレベルに定義する
@@ -194,6 +206,12 @@ class TsunamiCog(commands.Cog, AudioMixin):
         # MaxHeight.Condition=="観測中"であれば無条件に付けていた）。
         self._obs_height_tracker = StationHeightTracker()
 
+        # 津波予報の有効期限（EventID単位）。期限になったら _validity_worker が通知する
+        # （core/tsunami_validity.py）。状態は保存しない。
+        self._validity = ValidityTracker()
+        self._validity_wakeup = asyncio.Event()   # 期限の登録・取り消しをワーカーへ知らせる
+        self._validity_task = None
+
         # -- 受信統計（!status 用。将来的にSystemCogと統合予定） --
         self._last_recv = {"tsunami": None}
         self._recv_count = {"tsunami": 0}
@@ -229,7 +247,7 @@ class TsunamiCog(commands.Cog, AudioMixin):
         if self.fetch_tsunami_observation.is_running():
             self.fetch_tsunami_observation.cancel()
 
-        for bg_task in (self.speech_task, self.mp3_task):
+        for bg_task in (self.speech_task, self.mp3_task, self._validity_task):
             if bg_task and not bg_task.done():
                 bg_task.cancel()
 
@@ -263,6 +281,9 @@ class TsunamiCog(commands.Cog, AudioMixin):
 
         if self.mp3_task is None or self.mp3_task.done():
             self.mp3_task = self.bot.loop.create_task(self.mp3_worker())
+
+        if self._validity_task is None or self._validity_task.done():
+            self._validity_task = self.bot.loop.create_task(self._validity_worker())
 
         logger.info("TsunamiCog: on_ready 完了")
 
@@ -1824,6 +1845,15 @@ class TsunamiCog(commands.Cog, AudioMixin):
                 cancel_speak_text = ""
                 cancel_speech = ""
 
+            # ── 有効期限（津波予報のみ。Head.ValidDateTime） ──
+            # 通知には「発表時刻」の下に表示する。期限切れの通知のための登録・取り消しは、
+            # Discord への送信の成否に関わらず、届いた情報の内容で決める（テスト通知は対象外）。
+            valid_at = parse_valid_datetime(head.get("ValidDateTime"))
+            if not is_test:
+                self._track_forecast_validity(
+                    head.get("EventID"), valid_at, max_level, is_cancelled, report_time,
+                )
+
             # ── description 組み立て（notify_tsunami_observation スタイル準拠） ──
             # 【2026-09-02 修正】embed.title と同じ文言をdescriptionの1行目にも
             # 重複表示していたため削除した。
@@ -1831,6 +1861,8 @@ class TsunamiCog(commands.Cog, AudioMixin):
                 f"**発表機関:** {source}\n"
                 f"**発表時刻:** {report_time}\n"
             )
+            if valid_at:
+                description += f"**有効期限:** {format_valid_until(valid_at)}\n"
             if cause_text:
                 description += f"\n**{cause_text}**\n"
 
@@ -1969,6 +2001,96 @@ class TsunamiCog(commands.Cog, AudioMixin):
         except Exception as e:
             record_delivery(False, "津波予報", str(e))
             logger.error(f"notify_tsunami_forecast エラー: {e}")
+            logger.error(f"詳細:\n{traceback.format_exc()}")
+
+    # ===============================
+    # 津波予報の有効期限（Head.ValidDateTime）
+    # ===============================
+    def _validity_tracker(self) -> ValidityTracker:
+        """有効期限の管理表。__init__ を通らない生成（テスト等）でも使えるよう遅延生成する。"""
+        return self.__dict__.setdefault("_validity", ValidityTracker())
+
+    def _validity_event(self) -> asyncio.Event:
+        return self.__dict__.setdefault("_validity_wakeup", asyncio.Event())
+
+    def _track_forecast_validity(self, event_id, valid_at, max_level: int,
+                                 is_cancelled: bool, report_time: str) -> None:
+        """
+        届いた津波予報・警報・注意報に応じて、有効期限を登録・取り消しする。
+        津波予報で期限があれば登録（同じ EventID の古い期限は上書き）。注意報・警報への切り替え・
+        解除・期限が無い電文なら、その EventID の期限を取り消す（期限切れの通知は出ない）。
+        """
+        action = decide_validity_action(event_id, valid_at, max_level, is_cancelled,
+                                        datetime.now(JST))
+        tracker = self._validity_tracker()
+        if action == ACTION_REGISTER:
+            tracker.register(ValidityEntry(
+                event_id=str(event_id), valid_at=valid_at,
+                title=WARN_LABEL_FORECAST, report_text=report_time,
+            ))
+            self._validity_event().set()
+            logger.info(f"津波予報の有効期限を登録: EventID={event_id} "
+                        f"期限={valid_at.isoformat()}")
+        elif action == ACTION_CANCEL and tracker.cancel(str(event_id)):
+            self._validity_event().set()
+            logger.info(f"津波予報の有効期限を取り消し: EventID={event_id} "
+                        f"（続報で注意報・警報への切り替え・解除・期限なしのいずれか）")
+
+    async def _validity_worker(self) -> None:
+        """
+        登録された有効期限になったら notify_tsunami_validity_expired を呼ぶ常駐タスク。
+        次の期限までの時間だけ待ち（期限の登録・取り消しがあれば起こされて計算し直す）、
+        時計の補正に備えて最長60秒で見直す。登録が無い間は起こされるまで待つだけで、負荷はない。
+        """
+        tracker = self._validity_tracker()
+        wakeup = self._validity_event()
+        while not self.bot.is_closed():
+            try:
+                wakeup.clear()
+                delay = tracker.seconds_until_next(datetime.now(JST))
+                try:
+                    await asyncio.wait_for(
+                        wakeup.wait(), timeout=None if delay is None else min(delay, 60.0),
+                    )
+                except asyncio.TimeoutError:
+                    pass
+                for entry in tracker.pop_due(datetime.now(JST)):
+                    await self.notify_tsunami_validity_expired(entry)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.error(f"津波予報の有効期限ワーカーでエラー:\n{traceback.format_exc()}")
+                await asyncio.sleep(5)  # 想定外の例外が続いても、busy loop にならないようにする
+
+    async def notify_tsunami_validity_expired(self, entry: ValidityEntry, is_test: bool = False) -> None:
+        """津波予報の有効期限が来たことを、津波チャンネルへ通知し、読み上げる。"""
+        channel = self.tsunami_channel or self.channel
+        if not channel:
+            return
+        try:
+            message = "津波予報の有効期間が終了しました"
+            embed = discord.Embed(
+                title=("【テスト】 " if is_test else "") + message,
+                description=(
+                    f"**発表時刻:** {entry.report_text}\n"
+                    f"**有効期限:** {format_valid_until(entry.valid_at)}"
+                ),
+                color=0xC8C8CB,  # 解除/なし と同じグレー
+            )
+            if is_test:
+                embed.set_footer(text="※これはテスト通知です。")
+            await send_with_retry(channel, _label="津波", embed=embed)
+            if not is_test:
+                record_delivery(True, "津波予報")
+                record_notification("津波予報", message)
+            logger.info(f"津波予報の有効期間終了を通知: EventID={entry.event_id}")
+
+            await self.speak_local(_YOMI.render("TSUNAMI_JMA_VALIDITY_END", {
+                "情報名": entry.title, "有効期限": format_valid_spoken(entry.valid_at),
+            }))
+        except Exception as e:
+            record_delivery(False, "津波予報", str(e))
+            logger.error(f"notify_tsunami_validity_expired エラー: {e}")
             logger.error(f"詳細:\n{traceback.format_exc()}")
 
     # ===============================
