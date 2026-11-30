@@ -351,6 +351,43 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
                 self._quake_dedupe.record(fp, time.monotonic())
             return True
 
+    @staticmethod
+    def _passes_quake_filters(issue_type: str, eq: dict, hypo: dict) -> bool:
+        """チャンネル向け通知のフィルター（種別・最小震度・M・深さ）を通過するか。"""
+        type_filter_map = {
+            "ScalePrompt":       rs.get("QUAKE_ENABLE_SCALE_PROMPT"),
+            "Destination":       rs.get("QUAKE_ENABLE_DESTINATION"),
+            "ScaleAndDestination": rs.get("QUAKE_ENABLE_SCALE_AND_DEST"),
+            "DetailScale":       rs.get("QUAKE_ENABLE_DETAIL_SCALE"),
+            "Foreign":           rs.get("QUAKE_ENABLE_FOREIGN"),
+            "Other":             rs.get("QUAKE_ENABLE_OTHER"),
+        }
+        if not type_filter_map.get(issue_type, True):
+            return False
+
+        max_scale_val = eq.get("maxScale", -1)
+        if max_scale_val != -1 and max_scale_val < rs.get("QUAKE_MIN_SCALE"):
+            return False
+
+        mag_val = hypo.get("magnitude", -1)
+        if mag_val != -1 and mag_val < rs.get("QUAKE_MIN_MAG"):
+            return False
+
+        depth_val = hypo.get("depth", -1)
+        if depth_val != -1:
+            if depth_val < rs.get("QUAKE_MIN_DEPTH") or depth_val > rs.get("QUAKE_MAX_DEPTH"):
+                return False
+        return True
+
+    def _schedule_subscribers(self, data, issue_type, points, channel, mention_ok: bool) -> None:
+        """購読通知（SubscribeCog）へ渡す。SubscribeCog が無効・未登録なら何もしない。失敗しても本体の通知は続ける。"""
+        try:
+            cog = self.bot.get_cog("SubscribeCog")
+            if cog is not None:
+                cog.schedule_quake(data, issue_type, points, channel, mention_ok)
+        except Exception:
+            logger.error(f"購読通知の起動に失敗:\n{traceback.format_exc()}")
+
     async def notify_quake(self, data, is_test=False, extra_note=None, skip_speech=False):
         if not rs.get("QUAKE_ENABLE") and not is_test:
             return                      # 地震情報の通知を止める設定（QUAKE_ENABLE=false）
@@ -373,29 +410,13 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
         points_by_scale = group_points_by_scale(points)
 
         if not is_test:
-            type_filter_map = {
-                "ScalePrompt":       rs.get("QUAKE_ENABLE_SCALE_PROMPT"),
-                "Destination":       rs.get("QUAKE_ENABLE_DESTINATION"),
-                "ScaleAndDestination": rs.get("QUAKE_ENABLE_SCALE_AND_DEST"),
-                "DetailScale":       rs.get("QUAKE_ENABLE_DETAIL_SCALE"),
-                "Foreign":           rs.get("QUAKE_ENABLE_FOREIGN"),
-                "Other":             rs.get("QUAKE_ENABLE_OTHER"),
-            }
-            if not type_filter_map.get(issue_type, True):
+            passes_filters = self._passes_quake_filters(issue_type, eq, hypo)
+            # 購読通知（/qtl_notify）はチャンネル向けの通知フィルターとは独立に判定する
+            # （本人が決めた地域・震度で DM を受け取れるように）。メンションは、
+            # チャンネルへ通知本体が出る場合（passes_filters）だけ行う。
+            self._schedule_subscribers(data, issue_type, points, channel, passes_filters)
+            if not passes_filters:
                 return
-
-            max_scale_val = eq.get("maxScale", -1)
-            if max_scale_val != -1 and max_scale_val < rs.get("QUAKE_MIN_SCALE"):
-                return
-
-            mag_val = hypo.get("magnitude", -1)
-            if mag_val != -1 and mag_val < rs.get("QUAKE_MIN_MAG"):
-                return
-
-            depth_val = hypo.get("depth", -1)
-            if depth_val != -1:
-                if depth_val < rs.get("QUAKE_MIN_DEPTH") or depth_val > rs.get("QUAKE_MAX_DEPTH"):
-                    return
 
         source = data.get("issue", {}).get("source", "P2P地震情報")
 

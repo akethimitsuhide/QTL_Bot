@@ -457,6 +457,16 @@ class EewCog(commands.Cog, AudioClientMixin):
         if not rs.get("EEW_ENABLE") and not is_test:
             return                      # EEW の通知を止める設定（EEW_ENABLE=false）
 
+        # 購読通知（/qtl_notify）。速報性を優先し、Embed・地図の生成より前に別タスクで始める。
+        # 訓練報・テスト通知は対象外。SubscribeCog が無効・未登録なら何もしない。
+        if not is_test and not data.get("isTraining"):
+            try:
+                _sub_cog = self.bot.get_cog("SubscribeCog")
+                if _sub_cog is not None:
+                    _sub_cog.schedule_eew(data, channel)
+            except Exception:
+                logger.error(f"購読通知の起動に失敗:\n{traceback.format_exc()}")
+
         try:
             event_id = data.get("EventID")
             serial = int(data.get("Serial", 1))

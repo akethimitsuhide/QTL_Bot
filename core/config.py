@@ -842,6 +842,27 @@ QTL_LOGS_ACCESS = effective_mode(
 )
 
 # ===============================
+# 購読通知（/qtl_notify: ユーザーごとの地域・震度フィルタ付き DM／メンション）
+# ===============================
+# 各ユーザーが /qtl_notify で都道府県・最小震度・通知方法を自分で設定し、地震情報
+# （震度速報・各地の震度に関する情報）と緊急地震速報（予報・警報）を DM または
+# チャンネルのメンションで受け取る。false にすると機能ごと無効（コマンドも登録しない）。
+SUBSCRIBE_ENABLE = _env_bool("SUBSCRIBE_ENABLE", True)
+# 購読設定の保存先（JSON。ユーザー ID と購読内容が入るため 0600 で作成される。
+# *.json は Git 管理外）。空なら <プロジェクト>/data/subscriptions.json。
+SUBSCRIBE_FILE = _getenv_nonempty(
+    "SUBSCRIBE_FILE", os.path.join(_PROJECT_ROOT_DIR, "data", "subscriptions.json")
+)
+# 購読できる人数の上限（超えると新規登録だけ断る）
+SUBSCRIBE_MAX_USERS = max(1, _env_int("SUBSCRIBE_MAX_USERS", 200))
+# /qtl_notify を実行できる範囲（本人の設定だけを変えるため既定は all）
+QTL_SUBSCRIBE_ROLE_IDS = parse_role_ids(os.getenv("QTL_SUBSCRIBE_ROLE_IDS"), "QTL_SUBSCRIBE_ROLE_IDS")
+QTL_SUBSCRIBE_ACCESS = effective_mode(
+    parse_access_mode(os.getenv("QTL_SUBSCRIBE_ACCESS", "all"), "QTL_SUBSCRIBE_ACCESS"),
+    QTL_SUBSCRIBE_ROLE_IDS, "QTL_SUBSCRIBE_ACCESS",
+)
+
+# ===============================
 # 外部 API エンドポイント
 # ===============================
 WOLFX_WSS = "wss://ws-api.wolfx.jp/jma_eew"

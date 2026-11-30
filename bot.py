@@ -437,6 +437,16 @@ async def main():
             await bot.add_cog(QuakeSummaryCog(bot))
             logger.info("QuakeSummaryCog を登録しました")
 
+            # ── 購読通知（/qtl_notify: ユーザーごとの地域・震度フィルタ付き DM／メンション） ──
+            # EewCog・QuakeInfoCog は通知のたびに bot.get_cog("SubscribeCog") で参照する
+            # （無ければ何もしない）。スラッシュコマンドの同期は SystemCog の on_ready で行うため、
+            # SystemCog より前に登録する。SUBSCRIBE_ENABLE=false なら登録しない。
+            from core.config import SUBSCRIBE_ENABLE
+            if SUBSCRIBE_ENABLE:
+                from cogs.subscribe import SubscribeCog
+                await bot.add_cog(SubscribeCog(bot))
+                logger.info("SubscribeCog を登録しました")
+
             # ── Step5: System Cog（!status・Web Dashboard・エラー監視） ──
             from cogs.system import SystemCog
             await bot.add_cog(SystemCog(bot))
