@@ -39,7 +39,8 @@ P2P地震情報 WebSocket が使えないときに、地震情報（震度速報
 ### 津波情報
 - **P2P地震情報**（WebSocket code=552、`notify_tsunami`）: 警報種別・予想高さ別の区域一覧、ただちに来襲・到達予想時刻、発信元コメントを表示。読み上げは「（地域名）に（警報種別）が発表されました」。
 - **気象庁HPのJSON**（`tsunami/data/list.json` を60秒間隔でポーリング）: `Head.Title` で次のとおり振り分ける。最新の1件だけを処理し、詳細の取得や通知に失敗した場合は、より古い項目を先に通知せず、同じ項目を次の周期で再試行する（最大3回。超えたら処理済みとして諦める）。
-  - 津波予報・警報・注意報（VTSE41、`notify_tsunami_forecast`）: 区域一覧・原因地震・解除時の文言を出し分ける。
+  - 津波予報・警報・注意報（VTSE41、`notify_tsunami_forecast`）: 区域一覧・原因地震・解除時の文言を出し分ける。津波予報には有効期限（`Head.ValidDateTime`）が付くため、「発表時刻」の下に「有効期限: 2026年12月1日15時00分まで」を表示する（警報・注意報には期限が付かないので表示しない）。
+  - **津波予報の有効期間の終了通知**（`notify_tsunami_validity_expired`、`core/tsunami_validity.py`）: 津波予報は解除の電文が出ず、有効期限が過ぎて終わる。期限になったら津波チャンネルへ「津波予報の有効期間が終了しました」と通知し、読み上げる（`YOMI_TSUNAMI_JMA_VALIDITY_END`）。期限は EventID 単位で管理し、同じ津波の続報で期限が更新されたら古い期限を取り消して数え直す。同じ EventID が津波注意報・津波警報へ切り替わった、または解除された場合は通知しない。期限は保存しないため、Bot の再起動で消える（再起動後に新しく届いた津波予報だけが対象）。有効期限がすでに過ぎている電文・`--test_*` のテスト通知は対象にしない。
   - 津波観測に関する情報（VTSE51、`notify_tsunami_observation_coastal`）: 警報区分→地域→観測点の順に、高さの高い順で表示。前報より実際に上昇した観測点にだけ「↑」を付ける。
   - 沖合の津波観測に関する情報（VTSE52、`notify_tsunami_observation_offshore`）: 観測点ごとに押し・引き・状態を表示し、新規追加の観測点を読み上げる。
   - 各地の満潮時刻・津波到達予想時刻に関する情報（`notify_tsunami_observation_tide`）。
@@ -426,7 +427,7 @@ python3 bot.py
 | `YOMI_QUAKE_FOREIGN` | 地震情報: 遠地地震に関する情報 |
 | `YOMI_QUAKE_OTHER` | 地震情報: その他の情報 |
 | `YOMI_TSUNAMI_P2P_ISSUED` / `_ISSUED_PLAIN` / `_CANCEL` | 津波（P2P地震情報）: 発表（地域・区分あり／なし）・解除 |
-| `YOMI_TSUNAMI_JMA_ISSUED` / `_CANCEL` | 津波（気象庁の警報・注意報・予報）: 発表・解除 |
+| `YOMI_TSUNAMI_JMA_ISSUED` / `_CANCEL` / `_VALIDITY_END` | 津波（気象庁の警報・注意報・予報）: 発表・解除・津波予報の有効期間の終了 |
 | `YOMI_TSUNAMI_COASTAL` | 津波: 津波観測に関する情報（沿岸） |
 | `YOMI_TSUNAMI_OFFSHORE` | 津波: 沖合の津波観測に関する情報 |
 | `YOMI_TSUNAMI_TIDE_TIME` | 津波: 満潮時刻・津波到達予想時刻に関する情報 |
@@ -825,7 +826,7 @@ python3 -m pytest tests/ -q
 |:---|:---|:---|
 | EEW・通知の判定 | `test_eew_cancel.py`・`test_eew_cancel_map.py`・`test_eew_dual_source_dedupe.py`・`test_eew_forecast_label.py`・`test_eew_region_resolve.py`・`test_notify_enable.py`・`test_jishin_kanchi_level_filter.py`・`test_usgs_dedupe.py` | キャンセル報・Wolfx と P2P の二重通知／二重読み上げの防止・予想震度の見出し・地域名の解決・通知種類ごとの ON/OFF・地震感知情報のレベル絞り込み・USGS の重複防止 |
 | 取得・P2P 障害時の代替取得 | `test_quake_failover.py`・`test_quake_test_input.py`・`test_fetch_retry.py`・`test_fetch_network_errors.py`・`test_ws_helpers.py`・`test_startup_guard.py`・`test_quake_summary.py` | 代替取得と取得した XML の安全確認（DTD/ENTITY・UTF-16/32 の拒否）・取得失敗時の再試行と上限・想定内のネットワークエラーの扱い・WebSocket 再接続ループ・起動時の既存情報の扱い・地震サマリーの集計 |
-| 津波 | `test_tsunami_speech.py`・`test_tsunami_alert_wiring.py`・`test_tsunami_yomiage.py` | 読み上げ文・二重読み上げ防止（P2P・気象庁の両経路から届いても二重にならないこと）・テンプレート |
+| 津波 | `test_tsunami_speech.py`・`test_tsunami_alert_wiring.py`・`test_tsunami_yomiage.py`・`test_tsunami_validity.py` | 読み上げ文・二重読み上げ防止（P2P・気象庁の両経路から届いても二重にならないこと）・テンプレート・津波予報の有効期限（表示・続報での数え直し・注意報/警報/解除での取り消し・期限切れ通知） |
 | 読み上げ | `test_yomiage.py`・`test_eew_yomiage_integration.py`・`test_quake_yomiage_integration.py`・`test_yomiage_other_cogs.py`・`test_yomiage_test.py`・`test_speech_queue_order.py` | テンプレートの展開・検証・既定の文言が変わらないこと・`--test_yomiage`・読み上げキューの取り出し順 |
 | GIS 地図・予報円 | `test_gis_finalize.py`・`test_gis_long_period_area.py`・`test_gis_overseas_switch.py`・`test_gis_station_star.py`・`test_gis_theme_icon.py`・`test_gis_thread_safety.py`・`test_gis_wave_overlay.py`・`test_travel_time.py`・`test_wave_table_model.py`・`test_eew_wave.py`・`test_eew_wave_integration.py`・`test_estimated_intensity.py` | 遠地地震向け地図への自動切り替え・テーマ／震度アイコン・描画倍率のスレッド分離・長周期の区域塗り・P波・S波の円（走時表・描かない条件・ズーム）・推計震度分布図 |
 | 強震モニタ | `test_kyoshin_decode_failure.py`・`test_kyoshin_log_filter.py`・`test_kyoshin_maintenance.py`・`test_kyoshin_notify.py`・`test_kyoshin_notify_loop.py`・`test_kyoshin_phase.py`・`test_maintenance.py` | 受信・通知の集約・揺れの強さの段階・画像のデコード失敗・通知ループのエラー処理・ログ抑制・メンテナンスモード（状態管理と `/qtl_maintenance`） |
@@ -970,6 +971,7 @@ QTL_Bot/
 │   ├── wave_table_model.py   予報円に使う走時表モデル（jma2001a / jma2020a・b・c）の選択と、モデルごとのキャッシュ
 │   ├── eew_wave.py           P波・S波の円の材料（経過秒数・描かない条件・円周の頂点）（純関数）
 │   ├── tsunami_speech.py     津波の読み上げ文・状態変化の分類・二重読み上げ防止（純関数）
+│   ├── tsunami_validity.py   津波予報の有効期限（ValidDateTime）の解釈・表示・期限の管理（純関数・単純なクラス）
 │   ├── yomiage.py            読み上げテンプレート（.env.yomiage）の展開・検証（純関数。全分野のテンプレートの既定値を持つ）
 │   ├── jishin_kanchi_convert.py  地震感知情報の信頼度変換（純関数）
 │   ├── epsp_area.py          地域コード → 地域名
@@ -1042,5 +1044,5 @@ MIT License
 
 ---
 
-**最終更新**: 2026-11-28
+**最終更新**: 2026-12-01
 **対応 Python**: 3.11+
