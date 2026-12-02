@@ -58,6 +58,18 @@ P2P地震情報 WebSocket が使えないときに、地震情報（震度速報
 - **推計震度分布図**（`OtherInfoCog`、`core/estimated_intensity.py`）: 震度5弱以上の地震のあと気象庁が公開する250mメッシュの推計震度分布図を、独自ベクター地図の上に半透明（不透明度0.6、気象庁HPと同じ）で重ね、震度4〜7の凡例と震源のバツ印を付けて「その他」チャンネルへ通知する。気象庁HPが画面表示に使っている公開ファイル（`bosai/estimated_intensity_map/data/list.json` と1次メッシュごとの透過PNG）を `ESTIMATED_INTENSITY_POLL_SECONDS`（既定60）秒間隔で確認する（ETag の条件付きGETで、変化が無いときは本文を転送しない）。起動前から一覧にあった分は通知しない。メッシュ画像が揃わないときは最大5回まで再試行し、超えたら取れた分だけで通知する（フッターに明記）。出典「気象庁ホームページ」を加工して作成した旨をフッターに表示する。気象庁がAPIとして公開しているものではなくHPの内部ファイルのため、仕様変更で止まる可能性がある（その場合も他の通知には影響しない）。
 - **P2P 地震感知情報**（`JishinKanchiCog`、code=9611。既定無効、`JISHIN_KANCHI_ENABLE=true` で有効化）: P2P が独自に推定する速報値。信頼度をレベル1〜4に変換し、地域ごとの信頼度（A〜F）でグルーピングして表示する。音声・効果音は同一イベント（`started_at`）の第一報のみ、テキスト通知は `JISHIN_KANCHI_MIN_UPDATE_INTERVAL_SEC`（既定10）秒未満の更新を間引く。地域コードの変換には `epsp_area.csv`（[p2pquake/epsp-specifications](https://github.com/p2pquake/epsp-specifications) 配布）を使う。地図画像は添付しない。
 
+### 購読通知（`/qtl_notify`、`SubscribeCog`）
+ユーザーが自分で「都道府県・最小震度・通知方法」を設定すると、地震情報と緊急地震速報（EEW）のうち、条件に合うものだけを DM またはチャンネルのメンションで受け取れる（既定有効。`SUBSCRIBE_ENABLE=false` で機能ごと無効）。判定・保存・重複防止は `core/subscriptions.py`（Discord 非依存）、コマンドと配信は `cogs/subscribe.py`。
+- **コマンド**（サーバー内で実行。応答は本人にだけ見える）: `/qtl_notify add`（都道府県を追加。最大10件。「岩手」「岩手県」のどちらでも可）・`remove`・`set`（最小震度・通知方法・対象の情報）・`show`・`test`（自分に DM のテスト通知）・`off`（購読をやめて設定を削除）。既定は「最小震度＝震度4・通知方法＝DM・対象＝地震情報と EEW の両方」。
+- **対象と判定**:
+  - 地震情報: 震度速報・震度に関する情報（`ScalePrompt` / `ScaleAndDestination` / `DetailScale`）。各地点の都道府県が購読地域で、震度が最小震度以上のとき。
+  - EEW: 警報の予想地域（`WarnArea`）があれば、その予想震度で判定する。`WarnArea` が無い予報は、震央地名から分かる都道府県が購読地域で、予想最大震度が最小震度以上のときだけ対象（沖合など都道府県を特定できない震央の予報は対象外）。訓練報・テスト通知は対象外。
+  - 津波情報・火山情報などは対象外。
+- **重複防止**: 同じ地震・同じ EEW イベントは、震度（EEW は警報の発表も）が前回の通知より上がったときだけ再通知する。EEW がキャンセルされたときは、通知済みで DM を選んでいる人にだけ DM でキャンセルを伝える。
+- **通知方法**: `dm`（本人だけに届く。既定）・`mention`・`both`。メンションは、最後にコマンドを実行したサーバーの通知チャンネルにだけ行い（地震情報は本体の通知が送られたときのみ）、対象ユーザーだけを許可する（`@everyone`・ロールは不可）。1通あたり最大60人まで入れ、超えれば分割する。設定時に「そのチャンネルを見られる他の人にも、その地域・震度の通知を希望していることが分かる」旨を本人へ表示する。
+- **配信**: 通知本体を遅らせないよう、別タスクで行う（DM の同時送信は8件まで）。DM を拒否されている人は、本人の `show` にだけ警告を出す。アカウントが削除済みの場合は、設定ごと消す。
+- **プライバシー**: 保存先は JSON 1ファイル（`SUBSCRIBE_FILE`。ファイル 0600・新規ディレクトリ 0700、一時ファイル＋`fsync`＋`os.replace` のアトミック更新）。ユーザー ID と購読内容は、ログ・ダッシュボード・エラー通知に出さない（件数のみ）。管理者にも、他人の設定を見る手段はない。ファイルが壊れていた場合は、退避して空から始める（Bot は止めない）。
+
 ### 起動時の「既存情報」の扱い
 JMA の `list.json` 等をポーリングする処理は、起動直後の最初の取得結果を「起動前から存在した情報」として記録のみ行い、通知しない（再起動のたびに過去の情報を再通知しないため）。
 
@@ -594,6 +606,18 @@ WEBHOOK_URLS_TSUNAMI=https://hooks.slack.com/services/T/B/zzz      # 津波だ�
 - ダイレクトメッセージ上では管理者とみなさないため、`admin` / `role` モードでは実行できない。
 - 権限の設定を変更した場合は、Bot の再起動で反映される（起動時にスラッシュコマンドを再同期する）。
 
+### 購読通知設定
+| 変数名 | 既定値 | 説明 |
+| :--- | :--- | :--- |
+| `SUBSCRIBE_ENABLE` | true | `false` で機能ごと無効（`SubscribeCog` を登録せず、`/qtl_notify` も登録しない） |
+| `SUBSCRIBE_FILE` | （空） | 購読設定の保存先。空なら `<プロジェクト>/data/subscriptions.json`。ユーザー ID と購読内容が入るため 0600 で作成する（`*.json` は Git 管理外） |
+| `SUBSCRIBE_MAX_USERS` | 200 | 購読できる人数の上限。超えると新規登録だけ断る（登録済みの人は変更できる） |
+| `QTL_SUBSCRIBE_ACCESS` | all | `/qtl_notify` を実行できる範囲（`admin` / `all` / `role`）。本人の設定だけを変えるため、既定は全ユーザー |
+| `QTL_SUBSCRIBE_ROLE_IDS` | （空） | `role` モードで許可するロール ID（カンマ区切り。管理者は常に許可） |
+
+- `/qtl_notify` はサーバー内でのみ実行できる（ダイレクトメッセージ上では実行できない）。
+- 実行権限の判定は上記「!status / /qtl_status の実行権限」と同じ（`role` なのにロール ID が未設定の場合は、警告ログを出して `admin` として扱う）。変更は Bot の再起動で反映される。
+
 ### リソース監視設定
 | 変数名 | 既定値 | 説明 |
 | :--- | :--- | :--- |
@@ -728,6 +752,12 @@ curl http://localhost:8080/health/full | jq
 | `/qtl_status history:緊急地震速報(EEW)の履歴` | スラッシュ | `QTL_STATUS_HISTORY_ACCESS`（既定: 管理者） | 直近の EEW を表示（同一イベントは最新の報にまとめる）。実行者本人にのみ表示 |
 | `/qtl_logs` | スラッシュ | `QTL_LOGS_ACCESS`（既定: 管理者） | ログの末尾を表示（`lines` 1〜200・`level`・`keyword`・`generation`: 0=現在、1=ひとつ前の圧縮済み…）。Webhook URL・トークンらしき文字列は伏せ字。長いときは `.txt` で添付。実行者本人にのみ表示 |
 | `/qtl_estimated` | スラッシュ | `QTL_ESTIMATED_ACCESS`（既定: 管理者） | 気象庁HPの一覧（約340件）から過去の推計震度分布図を選んで表示。`event` の候補は新しい順で、日付・震央地名の入力で絞り込める（Discordの仕様で候補は最大25件）。実行者本人にのみ表示。同時に描画するのは1件、同じユーザーは20秒に1回まで（Raspberry Pi の負荷対策） |
+| `/qtl_notify add` | スラッシュ | `QTL_SUBSCRIBE_ACCESS`（既定: 全員） | 通知を受け取る都道府県を追加（最大10件。候補から選べる）。サーバー内でのみ実行でき、応答は実行者本人にのみ表示。以降の `/qtl_notify` も同様（3秒に1回まで。`test` のみ30秒に1回） |
+| `/qtl_notify remove` | スラッシュ | `QTL_SUBSCRIBE_ACCESS`（既定: 全員） | 追加した都道府県を外す（候補は自分が追加した都道府県だけ） |
+| `/qtl_notify set` | スラッシュ | `QTL_SUBSCRIBE_ACCESS`（既定: 全員） | 最小震度（震度1〜7。既定: 震度4）・通知方法（DM／メンション／両方。既定: DM）・対象の情報（地震情報・緊急地震速報）を変更。項目を省略すると現在の設定を表示 |
+| `/qtl_notify show` | スラッシュ | `QTL_SUBSCRIBE_ACCESS`（既定: 全員） | 自分の設定を表示。直近の DM を送れなかった場合は警告も表示 |
+| `/qtl_notify test` | スラッシュ | `QTL_SUBSCRIBE_ACCESS`（既定: 全員） | 自分に DM のテスト通知を送る（DM を受け取れるかの確認） |
+| `/qtl_notify off` | スラッシュ | `QTL_SUBSCRIBE_ACCESS`（既定: 全員） | 購読をやめ、保存した設定を削除 |
 | `/qtl_config list` | スラッシュ | 管理者のみ | 再起動なしで変更できる設定と現在値を表示（実行者本人にのみ表示） |
 | `/qtl_config set` | スラッシュ | 管理者のみ | 設定を変更し `.env` に保存する。再起動は不要（実行者本人にのみ表示） |
 | `/qtl_maintenance start` | スラッシュ | 管理者のみ | 強震モニタ・長周期地震動モニタのメンテナンスモードを開始する。`duration`（例: `2h`・`90m`・`1d`・`1h30m`・`2時間`）を省略すると手動で解除するまで続く（実行者本人にのみ表示） |
@@ -832,6 +862,7 @@ python3 -m pytest tests/ -q
 | 強震モニタ | `test_kyoshin_decode_failure.py`・`test_kyoshin_log_filter.py`・`test_kyoshin_maintenance.py`・`test_kyoshin_notify.py`・`test_kyoshin_notify_loop.py`・`test_kyoshin_phase.py`・`test_maintenance.py` | 受信・通知の集約・揺れの強さの段階・画像のデコード失敗・通知ループのエラー処理・ログ抑制・メンテナンスモード（状態管理と `/qtl_maintenance`） |
 | Web ダッシュボード | `test_dashboard_auth.py`・`test_dashboard_gis_payload.py`・`test_dashboard_logs.py`・`test_dashboard_security.py`・`test_web_static.py`・`test_estimated_web.py` | トークン認証・静的配信（許可リスト・`.env` を狙うパス探索の拒否）・秘密が返らないこと・セキュリティヘッダー・ログ閲覧 API・推計震度分布図 API・地図データ |
 | Discord コマンド・設定 | `test_command_access.py`・`test_qtl_logs_command.py`・`test_status_history_view.py`・`test_runtime_settings.py`・`test_env_writer.py`・`test_channels.py` | `/qtl_status`・`/qtl_logs` の権限と表示・`/qtl_config`（再起動不要の設定変更）・`.env` の安全な書き換え・通知チャンネルの複数指定 |
+| 購読通知 | `test_subscriptions.py`・`test_subscribe_cog.py` | 都道府県・震度の判定（地震情報・EEW）・保存（0600・破損時の退避・人数上限）・重複防止・ephemeral 応答と他人の設定を見せないこと・DM／メンション配信・ログに ID を出さないこと |
 | 送信・Webhook・ログ・監視 | `test_discord_send.py`・`test_webhook_notify.py`・`test_webhook_event_urls.py`・`test_log_archive.py`・`test_log_mask.py`・`test_error_notify_handler.py`・`test_error_notify_queue.py`・`test_gateway_history.py`・`test_apm_expected_errors.py` | 送信の再送（nonce 固定・指数バックオフ）・Webhook 通知・ログの圧縮保存と伏せ字・ERROR ログの管理者通知・回線断時の保留とまとめ送信・ゲートウェイ切断履歴・APM の想定内エラー |
 | CLI・環境・依存 | `test_env_merge.py`・`test_env_bool.py`・`test_doctor.py`・`test_dependency_audit.py`・`test_test_runner_input.py` | `--merge_env`・真偽値の綴りミス警告・`--doctor`・`--audit_deps`・CLI テストの入力 JSON |
 
@@ -871,6 +902,13 @@ curl http://localhost:8080/status | jq '.eew'
 # wolfx の ws_status が timeout → Wolfx WebSocket の再接続待ち
 # p2p_eew の recv_count が増えていれば P2P EEW は正常
 ```
+
+### 購読通知（`/qtl_notify`）が届かない
+- `/qtl_notify show` で設定を確認する（対象の地域・最小震度・通知方法・対象の情報）。
+- DM の場合は `/qtl_notify test` で確認する。届かなければ、サーバーのプライバシー設定で「ダイレクトメッセージを許可」にする（`show` に警告が出ていれば、直近の DM が失敗している）。
+- メンションの場合は、最後にコマンドを実行したサーバーの通知チャンネルにだけ届く。
+- 同じ地震・EEW イベントは、震度が上がったときだけ再通知する。津波情報・火山情報は対象外。
+- 機能自体が無効でないか確認する（`SUBSCRIBE_ENABLE=false` だとコマンドも登録されない）。
 
 ### タスクが停止している
 ```bash
@@ -922,6 +960,7 @@ QTL_Bot/
 │   ├── tsunami.py            TsunamiCog: 津波情報・観測・予報、EWS 信号音
 │   ├── quake_summary.py      QuakeSummaryCog: 日次・週次の地震サマリー投稿（既定無効）
 │   ├── jishin_kanchi.py      JishinKanchiCog: P2P地震感知情報
+│   ├── subscribe.py          SubscribeCog: 購読通知（/qtl_notify）の設定コマンドと、地震情報・EEW の DM／メンション配信
 │   ├── volcano.py            VolcanoCog: 火山情報・噴火速報・噴火警報
 │   ├── usgs.py               UsgsCog: USGS 海外地震情報
 │   ├── other.py              OtherInfoCog: 長周期地震動・気象庁その他情報
@@ -941,6 +980,7 @@ QTL_Bot/
 │   ├── log_mask.py           ログ表示時の秘密情報の伏せ字
 │   ├── log_view.py           ログの一覧・末尾N件・絞り込み（/logs と /qtl_logs が共用）
 │   ├── command_access.py        !status / /qtl_status の実行権限判定
+│   ├── subscriptions.py         購読設定の保存・震度/地域の判定・重複防止（Discord 非依存・純関数中心）
 │   ├── dashboard_auth.py        Web ダッシュボードのトークン認証（Bearer・ログイン・クッキー）
 │   ├── discord_send.py          Discord 送信の再送ヘルパー（一時的な失敗のみ再送）
 │   ├── webhook_notify.py        Webhook 通知（Discord / Slack・複数宛先・種別別の宛先）
@@ -1006,6 +1046,7 @@ QTL_Bot/
 | `VolcanoCog` | `cogs/volcano.py` | 火山情報・噴火速報・噴火警報のポーリング |
 | `UsgsCog` | `cogs/usgs.py` | USGS のポーリング・海外地震の通知 |
 | `OtherInfoCog` | `cogs/other.py` | 長周期地震動・後発地震注意情報・南海トラフ・震源要素更新 |
+| `SubscribeCog` | `cogs/subscribe.py` | 購読通知（`/qtl_notify`）のコマンドと、地震情報・EEW の DM／メンション配信（既定有効。判定・保存は `core/subscriptions.py`） |
 | `SystemCog` | `cogs/system.py` | Web Dashboard・`!status`・エラー通知・リソース監視・ダイジェスト |
 | `KyoshinMonitorCog` | `cogs/kyoshin_monitor.py` | 強震モニタ・LMoni・振動レベルの受信と通知、画像解析検知 |
 
@@ -1020,6 +1061,8 @@ QTL_Bot/
 | `UsgsCog.fetch_usgs_quake()` | USGS のポーリング |
 | `VolcanoCog.fetch_volcano_info()` / `fetch_eruption_info()` / `fetch_warning_info()` | 火山情報・噴火速報・噴火警報のポーリング |
 | `EewCog._eew_monitor_timeout()` | EEW 第一報から最長300秒で `monitored_event_id` を解除 |
+| `SubscribeCog.schedule_quake()` / `schedule_eew()` | 地震情報・EEW の通知本体から別タスクで呼ばれ、購読者へ DM／メンションを配信（`SubscribeCog` が無効・未登録なら何もしない） |
+| `match_quake()` / `match_eew()` / `SubscriberGate` | 購読条件（都道府県・最小震度）への適合判定／震度が上がったときだけ再通知する重複防止（`core/subscriptions.py`） |
 | `notify_*()` | 各通知（Embed 生成・読み上げ・効果音） |
 | `P2PWebSocketHub` | P2P WebSocket の一元管理と code 別配信 |
 | `QuakeFailoverController` | P2P 障害時の代替取得 |
@@ -1044,5 +1087,5 @@ MIT License
 
 ---
 
-**最終更新**: 2026-12-01
+**最終更新**: 2026-12-02
 **対応 Python**: 3.11+
