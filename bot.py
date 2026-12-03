@@ -4,7 +4,7 @@ bot.py
 QTL_Bot の起動専用エントリーポイント。
 
 【現在の構成】
-登録している Cog は以下の12個（登録順。AudioCog は EewCog・QuakeInfoCog より前、
+登録している Cog は以下の13個（登録順。AudioCog は EewCog・QuakeInfoCog より前、
 ApmCog は全 Cog より前に登録する必要がある）:
   - ApmCog（Mackerel APM連携。デフォルト無効、全Cogより先に登録）
   - AudioCog（音声読み上げ・MP3再生の実体。EewCog/QuakeInfoCog/JishinKanchiCog/KyoshinMonitorCogが共有）
@@ -16,6 +16,7 @@ ApmCog は全 Cog より前に登録する必要がある）:
   - UsgsCog（USGS海外地震情報）
   - OtherInfoCog（長周期地震動・気象庁その他情報〈quake API経由〉）
   - QuakeSummaryCog（日次・週次の地震サマリー。デフォルト無効）
+  - SubscribeCog（購読通知 /qtl_notify。SUBSCRIBE_ENABLE=false なら登録しない。SystemCog より前に登録）
   - SystemCog（!status・Web Dashboard・エラー監視・リソース監視）
   - KyoshinMonitorCog（強震モニタ・長周期地震動モニタ・振動レベルの受信と通知、
     実観測点データ〈intensity-points.json〉に基づく画像解析での揺れ検知。Pillowが必要）
