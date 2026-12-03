@@ -1560,7 +1560,8 @@ class SystemCog(commands.Cog):
                     limit = max(1, int(limit_raw))
                 except ValueError:
                     pass
-            notifications = self._get_notification_history_cached(limit)[:limit]
+            # 【修正】qtlbot.log* の全件スキャン（同期I/O）でイベントループを止めない（EEW 通知の遅延防止）
+            notifications = (await asyncio.to_thread(self._get_notification_history_cached, limit))[:limit]
             return web.json_response({
                 "count": len(notifications),
                 "notifications": notifications,
@@ -1587,7 +1588,8 @@ class SystemCog(commands.Cog):
                 except ValueError:
                     pass
 
-            records = self._get_quake_history_cached(limit)[:limit]
+            # 【修正】同期スキャンをワーカースレッドで実行（イベントループのブロック防止）
+            records = (await asyncio.to_thread(self._get_quake_history_cached, limit))[:limit]
             return web.json_response({
                 "count": len(records),
                 "records": [display_record(r) for r in records],
@@ -1607,7 +1609,8 @@ class SystemCog(commands.Cog):
                 except ValueError:
                     pass
 
-            records = self._get_eew_history_cached(limit)[:limit]
+            # 【修正】同期スキャンをワーカースレッドで実行（イベントループのブロック防止）
+            records = (await asyncio.to_thread(self._get_eew_history_cached, limit))[:limit]
             return web.json_response({
                 "count": len(records),
                 "records": [display_eew_record(r) for r in records],
@@ -1638,8 +1641,9 @@ class SystemCog(commands.Cog):
                         payload = _build_gis_payload(features)
                         _gis_payload_cache["local_areas"] = payload
             except Exception as e:
-                logger.error(f"/status/gis_local_areas エラー: {e}")
-                return web.json_response({"error": str(e)}, status=500)
+                logger.error(f"/status/gis_local_areas エラー: {type(e).__name__}: {e}")
+                # 【修正】内部の例外内容（パス等）を応答に含めない
+                return web.json_response({"error": "internal error"}, status=500)
             if not payload:
                 return web.json_response({"error": "local_areas.geojson not cached yet"}, status=404)
             return _gis_payload_response(request, payload)
@@ -1686,8 +1690,9 @@ class SystemCog(commands.Cog):
                     if payload:
                         _gis_payload_cache["countries"] = payload
             except Exception as e:
-                logger.error(f"/status/gis_countries エラー: {e}")
-                return web.json_response({"error": str(e)}, status=500)
+                logger.error(f"/status/gis_countries エラー: {type(e).__name__}: {e}")
+                # 【修正】内部の例外内容（パス等）を応答に含めない
+                return web.json_response({"error": "internal error"}, status=500)
             if not payload:
                 return web.json_response({"error": "countries.geojson not cached yet"}, status=404)
             return _gis_payload_response(request, payload)
