@@ -180,8 +180,30 @@ class DashboardAuth:
     def _build_middleware(self):
         @web.middleware
         async def auth_middleware(request: web.Request, handler):
-            if request.path in PUBLIC_PATHS or self._is_authenticated(request):
+            if request.path in PUBLIC_PATHS:
                 return await handler(request)
+
+            # 【修正】Authorization ヘッダー（Bearer）での総当たり対策。
+            # 従来は /login のフォームだけが試行回数の制限を受け、Bearer は無制限に試せた。
+            # Bearer が付いているリクエストにも同じ制限（同一IPの失敗回数）を適用する。
+            # Cookie 認証（ブラウザの通常アクセス）は対象外。
+            has_bearer = extract_bearer(request.headers.get("Authorization")) is not None
+            ip = _client_ip(request) if has_bearer else ""
+            if has_bearer and self._limiter.is_blocked(ip):
+                wait = self._limiter.retry_after(ip)
+                return web.json_response(
+                    {"error": "too many attempts"}, status=429,
+                    headers={"Retry-After": str(wait), "Cache-Control": "no-store"},
+                )
+
+            if self._is_authenticated(request):
+                if has_bearer:
+                    self._limiter.reset(ip)
+                return await handler(request)
+
+            if has_bearer:
+                self._limiter.record_failure(ip)
+                logger.warning(f"Web Dashboard: Bearer トークンの認証に失敗しました: {ip}")
 
             if request.method in ("GET", "HEAD") and "text/html" in request.headers.get("Accept", ""):
                 target = f"/login?next={quote(request.path_qs, safe='')}"

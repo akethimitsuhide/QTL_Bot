@@ -94,6 +94,7 @@ curl http://localhost:8080/health/full | jq
 - **全レスポンスにセキュリティヘッダー**: CSP（`script-src 'self'`・インラインスクリプト禁止・外部接続禁止・フレーム埋め込み禁止）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 等。404・認証失敗・想定外の例外（汎用の 500。内部情報は返さない）にも付き、`Server` ヘッダーでライブラリの版も出さない。
 - **XSS 対策**: 外部から受け取った文字列（震源地名・通知タイトル・気象庁のコメント等）は HTML 文字列にせず、DOM API（テキストノード）で表示する。さらに CSP により、万一インラインスクリプトが注入されても実行されない。
 - **認証**: `WEB_DASHBOARD_TOKEN`・`WEB_DASHBOARD_ALLOWED_IPS` は、画面・`/assets/*`・JSON のすべてに同じように効く。ダッシュボードの内容に `.env`・トークン・Webhook URL は含まれない（実際にサーバーを起動して確認するテスト `tests/test_dashboard_security.py` あり）。
+- **総当たり対策**: 同一IPからの認証失敗が5回続くと5分間ブロック（429）する。`/login` のフォームに加え、`Authorization: Bearer` ヘッダーでの失敗も同じ回数に数える（ブロック中は正しいトークンでも通らない。成功すると回数はリセットされる）。Cookie によるブラウザの通常アクセスは数えない。
 - **起動前の確認**: `python3 bot.py --doctor` が `web/` のファイル不足やダッシュボードの公開設定（外部公開なのに認証なし等）を警告する。
 
 ### Discord コマンド

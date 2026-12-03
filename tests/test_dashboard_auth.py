@@ -192,3 +192,30 @@ def test_cookie_from_old_token_is_rejected():
         c.session.cookie_jar.update_cookies({COOKIE_NAME: session_cookie_value("old-token")})
         assert (await c.get("/status")).status == 401
     _run(go)
+
+
+# ---- Bearer の総当たり対策 ------------------------------------------------------
+
+def test_bearer_brute_force_is_blocked_even_with_correct_token():
+    async def go(c):
+        for _ in range(3):
+            r = await c.get("/status", headers={"Authorization": "Bearer wrong"})
+            assert r.status == 401
+        # 上限に達したら、正しいトークンでも一定時間は 429（総当たりで当てても通さない）
+        r = await c.get("/status", headers={"Authorization": f"Bearer {TOKEN}"})
+        assert r.status == 429 and int(r.headers["Retry-After"]) > 0
+    _run(go, limiter=LoginRateLimiter(max_failures=3, window_sec=300))
+
+
+def test_bearer_success_resets_failures_and_no_header_is_not_counted():
+    async def go(c):
+        for _ in range(2):
+            assert (await c.get("/status", headers={"Authorization": "Bearer wrong"})).status == 401
+        assert (await c.get("/status", headers={"Authorization": f"Bearer {TOKEN}"})).status == 200
+        # 成功で失敗回数がリセットされる → 以後また2回まで失敗できる
+        for _ in range(2):
+            assert (await c.get("/status", headers={"Authorization": "Bearer wrong"})).status == 401
+        # Authorization ヘッダーの無い（未ログイン）アクセスは失敗として数えない
+        for _ in range(10):
+            assert (await c.get("/status")).status == 401
+    _run(go, limiter=LoginRateLimiter(max_failures=3, window_sec=300))
