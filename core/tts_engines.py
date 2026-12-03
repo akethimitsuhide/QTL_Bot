@@ -87,6 +87,11 @@ async def synthesize_aquestalk(text: str) -> bytes | None:
         return None
 
     escaped = text.replace('"', '\\"')
+    # 【修正】テキストは外部の情報（震央名・コメント等）由来。先頭が '-' だと AquesTalkPi の
+    # オプション（-f でファイル読み込み等）として解釈されうるため、先頭の '-' と空白を除く。
+    escaped = escaped.lstrip("- \t\n")
+    if not escaped:
+        return None
     try:
         proc = await asyncio.create_subprocess_exec(
             AQUESTALK_PATH, "-s", str(AQUESTALK_SPEED), escaped,
