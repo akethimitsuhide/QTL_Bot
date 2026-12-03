@@ -277,7 +277,7 @@ class EewCog(commands.Cog, AudioClientMixin):
                     self._wolfx_heartbeat_timeout_warned = False
                     self._last_recv["wolfx"] = self._wolfx_last_recv
                     self._recv_count["wolfx"] += 1
-                    logger.info(f"EEW 検知: EventID={event_id} Serial={serial} → 通知")
+                    logger.info(f"EEW 検知: EventID={event_id} Serial={serial}")
                     wolfx_seen = self.eew_max_serial_seen["wolfx"]
                     is_cancel = bool(data.get("isCancel", False))
                     if should_process_eew(wolfx_seen, self.eew_cancelled_seen["wolfx"],
