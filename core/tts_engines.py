@@ -31,6 +31,8 @@ import io
 
 import aiohttp
 
+from core.proc_util import communicate_with_timeout
+
 from core.config import (
     AQUESTALK_PATH, AQUESTALK_SPEED,
     SCRATCHTTS_URL, SCRATCHTTS_LOCALE, SCRATCHTTS_GENDER, SCRATCHTTS_TIMEOUT_SEC,
@@ -98,13 +100,13 @@ async def synthesize_aquestalk(text: str) -> bytes | None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        out, err = await proc.communicate()
+        out, err = await communicate_with_timeout(proc, timeout=SYNTH_TIMEOUT_SEC, label="AquesTalkPi")
         logger.info(f"AquesTalkPi 終了コード={proc.returncode} 出力バイト数={len(out)}")
         if err:
             logger.warning(f"AquesTalkPi stderr: {err.decode(errors='replace')[:200]}")
         return out or None
     except Exception as e:
-        logger.error(f"AquesTalkPi 実行エラー: {e}")
+        logger.error(f"AquesTalkPi 実行エラー: {type(e).__name__}: {e}")
         return None
 
 
@@ -182,6 +184,30 @@ def _probe_sample_rate(audio_bytes: bytes) -> int | None:
     return _probe_sample_rate_via_wave(audio_bytes)
 
 
+# 音声合成プロセス（AquesTalkPi・ffmpeg）の待ち時間の上限。通常は1秒未満で終わる処理のため、
+# 固まったときに音声ワーカーが止まり続けないよう、十分に余裕のある値で打ち切る。
+SYNTH_TIMEOUT_SEC = 20.0
+
+
+def estimate_wav_seconds(audio_bytes: bytes) -> float | None:
+    """
+    WAV（PCM）の再生時間（秒）を概算する。WAV として解析できない場合は None。
+
+    パイプ出力の WAV（ffmpeg の pipe:1 など）はヘッダーのデータ長が不定値になるため、
+    ヘッダーのフレーム数ではなく、実際のバイト数とフォーマット（レート・チャンネル・サンプル幅）
+    から計算する。
+    """
+    try:
+        with io.BytesIO(audio_bytes) as buf:
+            with wave.open(buf, "rb") as wf:
+                byte_rate = wf.getframerate() * wf.getnchannels() * wf.getsampwidth()
+    except Exception:
+        return None
+    if byte_rate <= 0:
+        return None
+    return max(0.0, len(audio_bytes) - 44) / byte_rate
+
+
 async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
     """
     ffmpeg の asetrate + atempo フィルタで、再生時間を変えずにピッチだけを
@@ -221,7 +247,7 @@ async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        out, err = await proc.communicate(input=audio_bytes)
+        out, err = await communicate_with_timeout(proc, audio_bytes, timeout=SYNTH_TIMEOUT_SEC, label="ffmpeg")
         if proc.returncode != 0 or not out:
             logger.warning(
                 f"ffmpeg ピッチシフト失敗 (code={proc.returncode}): "
@@ -237,7 +263,7 @@ async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
         )
         return None
     except Exception as e:
-        logger.error(f"ffmpeg ピッチシフト実行エラー: {e}")
+        logger.error(f"ffmpeg ピッチシフト実行エラー: {type(e).__name__}: {e}")
         return None
 
 

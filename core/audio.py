@@ -56,10 +56,26 @@ from core.config import (
     SPEECH_QUEUE_MAXSIZE, MP3_QUEUE_MAXSIZE,
     TTS_ENGINE, SCRATCHTTS_LOCALE, SCRATCHTTS_GENDER,
 )
-from core.tts_engines import synthesize, SCRATCHTTS_PITCH_SEMITONES
+from core.tts_engines import synthesize, estimate_wav_seconds, SCRATCHTTS_PITCH_SEMITONES
+from core.proc_util import communicate_with_timeout
 from core.ews_signal import SAMPLE_RATE as EWS_PCM_SAMPLE_RATE
 
 logger = logging.getLogger("QTLBot")
+
+# 再生プレイヤー（aplay 等）の待ち時間の上限（2026-12-06 追加）。
+# プレイヤーは再生が終わるまで戻らないため、「合成にかかる時間」ではなく「音声の長さ」を基準に、
+# 実際の再生時間より先に打ち切らない上限を決める。デバイスの占有などで固まったときだけ、
+# 上限で kill して以後の読み上げを続けられるようにする。
+_PLAYER_MIN_TIMEOUT_SEC = 30.0       # 短い音声でも、この秒数までは待つ
+_PLAYER_MARGIN_SEC = 15.0            # 音声の長さに足す余裕
+_PLAYER_UNKNOWN_TIMEOUT_SEC = 120.0  # 長さを推定できない形式（WAV 以外）のとき
+
+
+def _player_timeout_sec(audio_out: bytes) -> float:
+    seconds = estimate_wav_seconds(audio_out)
+    if seconds is None:
+        return _PLAYER_UNKNOWN_TIMEOUT_SEC
+    return max(_PLAYER_MIN_TIMEOUT_SEC, seconds + _PLAYER_MARGIN_SEC)
 
 # 読み上げキューの到着順を保つための通し番号。
 # 【2026-11 修正】(priority, text) をそのまま積むと、同じ優先度では読み上げ文の文字列順で
@@ -192,10 +208,16 @@ class AudioMixin:
                             stdout=asyncio.subprocess.DEVNULL,
                             stderr=asyncio.subprocess.PIPE,
                         )
-                        _, play_err = await play_proc.communicate(input=audio_out)
+                        _, play_err = await communicate_with_timeout(
+                            play_proc, audio_out,
+                            timeout=_player_timeout_sec(audio_out), label=AUDIO_PLAYER,
+                        )
                         logger.info(f"{AUDIO_PLAYER} 終了コード={play_proc.returncode}")
                         if play_err and play_proc.returncode != 0:
                             logger.warning(f"{AUDIO_PLAYER} stderr: {play_err.decode(errors='replace')[:200]}")
+                    except asyncio.TimeoutError:
+                        # 強制終了済み（communicate_with_timeout が kill・回収）。次の読み上げへ進む
+                        logger.error(f"音声プレイヤー '{AUDIO_PLAYER}' の再生がタイムアウトしました: {text[:60]}")
                     except FileNotFoundError:
                         logger.error(
                             f"音声プレイヤー '{AUDIO_PLAYER}' が見つかりません。"
