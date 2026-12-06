@@ -412,7 +412,8 @@ async def main():
             p2p_hub.register("jishin_kanchi", jishin_kanchi_cog.handle_p2p_jishin_kanchi)
             # 他Cogから !status 等で参照できるよう bot にぶら下げておく
             bot.p2p_hub = p2p_hub
-            bot.loop.create_task(p2p_hub.run())
+            # 監督付きで起動する（想定外の例外で止まっても再開し、タスクの参照も保持する）
+            p2p_hub.start()
             logger.info(
                 "P2PWebSocketHub を起動しました "
                 "(code=551→quake, 552→tsunami, 556→eew, 9611→jishin_kanchi, 接続は1本のみ)"

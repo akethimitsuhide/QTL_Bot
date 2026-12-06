@@ -162,6 +162,9 @@ class P2PWebSocketHub:
         }
         self._recv_count: dict[str, int] = {key: 0 for key in CODE_TO_KEY.values()}
         self._ignored_count = 0
+        # 監督タスク（start() で起動した run_supervised）と、その再起動回数
+        self._task: asyncio.Task | None = None
+        self._supervisor_restarts = 0
 
     def register(self, key: str, handler) -> None:
         """
@@ -434,9 +437,60 @@ class P2PWebSocketHub:
             on_connect=self._on_ws_connect,
         )
 
+    async def run_supervised(self, restart_delay: float = 5.0) -> None:
+        """
+        run() を監督する。run() が想定外の例外で終了しても（または何事もなく return しても）、
+        Bot が終了処理中でない限り、restart_delay 秒後に再開する。CancelledError は伝播する。
+
+        【2026-12-06 追加】以前は bot.loop.create_task(p2p_hub.run()) で起動して参照も保持せず、
+        run() が例外で終わると、地震情報・津波・EEW(P2P)・地震感知情報の受信が通知も再開もなく
+        止まり、!status も「稼働中」のままだった。通常の切断・再接続は ws_connect_loop が担うため、
+        ここへ来るのは想定外の不具合に限られる。
+        """
+        while not self._is_closed_fn():
+            try:
+                await self.run()
+                if self._is_closed_fn():
+                    return
+                logger.error("P2P ハブの run() が終了しました。再開します")
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.error(
+                    f"P2P ハブの run() が想定外の例外で終了しました（{restart_delay:.0f}秒後に再開します）:\n"
+                    f"{traceback.format_exc()}"
+                )
+            self._supervisor_restarts += 1
+            await asyncio.sleep(restart_delay)
+
+    def start(self) -> "asyncio.Task":
+        """
+        監督付きでハブを起動し、そのタスクを保持して返す（接続はアプリケーション全体で1本のみ）。
+        実行中のイベントループ内から呼ぶこと。二重起動はせず、起動済みならそのタスクを返す。
+        """
+        if self._task is not None and not self._task.done():
+            return self._task
+        self._task = asyncio.get_running_loop().create_task(
+            self.run_supervised(), name="p2p_ws_hub"
+        )
+        self._task.add_done_callback(self._on_task_done)
+        return self._task
+
+    def _on_task_done(self, task: "asyncio.Task") -> None:
+        if task.cancelled() or self._is_closed_fn():
+            return
+        exc = task.exception()
+        logger.error(f"P2P ハブのタスクが終了しました（受信が停止しています）: {exc!r}")
+
+    def is_running(self) -> bool:
+        """監督タスクが動いているか（!status・/health の稼働表示用）。"""
+        return self._task is not None and not self._task.done()
+
     def get_stats(self) -> dict:
         """!status 等から参照するための簡易統計情報。"""
         return {
+            "task_alive": self.is_running(),
+            "supervisor_restarts": self._supervisor_restarts,
             "recv_count": dict(self._recv_count),
             "ignored_count": self._ignored_count,
             "dedupe_cache_sizes": {

@@ -496,6 +496,16 @@ class SystemCog(commands.Cog):
         except Exception:
             return None
 
+    def _p2p_hub_running(self) -> bool:
+        """
+        P2P ハブの監督タスクが実際に動いているか。
+        【2026-12-06 修正】以前は「ハブのオブジェクトがあるか」だけを見ていたため、タスクが
+        想定外の例外で終了しても「稼働中」と表示されていた。task_alive を持たない統計
+        （古い形式）は従来どおり稼働中とみなす。
+        """
+        stats = self._p2p_hub_stats()
+        return stats is not None and bool(stats.get("task_alive", True))
+
     def _volcano_attr(self, name, default=None):
         return get_cog_attr(self.bot, "VolcanoCog", name, default)
 
@@ -860,7 +870,7 @@ class SystemCog(commands.Cog):
                 logger.debug(f"タスクの稼働状態を取得できません: {type(e).__name__}: {e}")
             return False
 
-        p2p_hub_alive = self._p2p_hub_stats() is not None
+        p2p_hub_alive = self._p2p_hub_running()
 
         api_rows = [
             # (label, key, warn_sec, err_sec, connection_alive)
@@ -944,12 +954,16 @@ class SystemCog(commands.Cog):
         p2p_hub_stats = self._p2p_hub_stats()
         if p2p_hub_stats is None:
             p2p_hub_line = "[ - ] 未起動 **P2PWebSocketHub (統合, 551/552/556/9611)**"
+        elif not p2p_hub_stats.get("task_alive", True):
+            p2p_hub_line = "[NG] 停止 **P2PWebSocketHub (統合, 551/552/556/9611)** 受信が止まっています（ログを確認してください）"
         else:
             recv = p2p_hub_stats.get("recv_count", {})
+            restarts = p2p_hub_stats.get("supervisor_restarts", 0)
+            restart_note = f" 再起動{restarts}回" if restarts else ""
             p2p_hub_line = (
                 f"[OK] 稼働中 **P2PWebSocketHub (統合, 551/552/556/9611)** "
                 f"quake={recv.get('quake', 0)} tsunami={recv.get('tsunami', 0)} "
-                f"eew={recv.get('eew', 0)} jishin_kanchi={recv.get('jishin_kanchi', 0)}"
+                f"eew={recv.get('eew', 0)} jishin_kanchi={recv.get('jishin_kanchi', 0)}{restart_note}"
             )
         task_lines = [
             p2p_hub_line,
@@ -1370,7 +1384,11 @@ class SystemCog(commands.Cog):
 
                 p2p_hub_stats = self._p2p_hub_stats()
                 tasks_info = {
-                    "p2p_ws_hub": "running" if p2p_hub_stats is not None else "not_started",
+                    "p2p_ws_hub": (
+                        "not_started" if p2p_hub_stats is None
+                        else "running" if p2p_hub_stats.get("task_alive", True)
+                        else "stopped"
+                    ),
                     "fetch_tsunami_observation": _loop_status(self._tsunami_attr("fetch_tsunami_observation")),
                     "fetch_usgs_quake": _loop_status(self._usgs_attr("fetch_usgs_quake")) if USGS_ENABLED else "disabled",
                     "speech_worker_audio": _task_status(self._audio_attr("speech_task")),
@@ -2105,6 +2123,11 @@ class SystemCog(commands.Cog):
                 result["api_status"]["usgs"]["error"] = str(type(e).__name__)
 
             all_ok = all(api["ok"] for api in result["api_status"].values())
+            # 【2026-12-06 追加】P2P ハブの受信タスクが止まっているときも degraded にする
+            # （外形監視が、API は正常でも受信が止まった状態を検知できるように）
+            hub_stats = self._p2p_hub_stats()
+            if hub_stats is not None and not hub_stats.get("task_alive", True):
+                all_ok = False
             result["overall_status"] = "healthy" if all_ok else "degraded"
 
         except Exception as e:
