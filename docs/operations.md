@@ -60,7 +60,7 @@ python3 bot.py --audit_deps
 |:---|:---|
 | `GET /status` | 稼働状況の JSON（`system`・`eew`・`api_status`・`recv_count`・`monitoring`・`tasks`・`delivery`・`gateway`・`memory_usage_mb` など）。`ping_ms` は Discord ゲートウェイ切断中は `null`。`gateway` は Discord との接続状態（`connected`）と、起動後の切断履歴（開始・復旧・継続時間。新しい順で最大20件）・累計切断回数・合計時間・最長時間で、`/dashboard` の「Discord接続」と「Discord 切断履歴」に表示される（メモリ上のみ、Bot 再起動でリセット） |
 | `GET /health` | 軽量ヘルスチェック（`{"status": "online"}`） |
-| `GET /health/full` | Wolfx・JMA・P2P（・USGS）の疎通確認（`overall_status`・各 API の `ok`／`latency_ms`／`error`）。30秒キャッシュ |
+| `GET /health/full` | Wolfx・JMA・P2P（・USGS）の疎通確認（`overall_status`・各 API の `ok`／`latency_ms`／`error`）。30秒キャッシュ。P2P ハブの受信タスクが止まっているときも `overall_status` は `degraded` になる |
 | `GET /status/history` | CPU・メモリ・ディスク・受信件数の推移（`STATUS_HISTORY_INTERVAL` 秒ごと、メモリ上のみ）。`?format=csv` で CSV（UTF-8 BOM付き） |
 | `GET /status/notifications` | 実際に送信した通知の履歴（`?limit=N`。`qtlbot.log` にも記録され再起動後も残る） |
 | `GET /status/quake_history`・`/status/eew_history` | `qtlbot.log` ベースの地震情報・EEW の履歴（座標つき） |

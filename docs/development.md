@@ -92,13 +92,13 @@ python3 -m pytest tests/ -q
 | EEW・通知の判定 | `test_eew_cancel.py`・`test_eew_cancel_map.py`・`test_eew_dual_source_dedupe.py`・`test_eew_forecast_label.py`・`test_eew_region_resolve.py`・`test_notify_enable.py`・`test_jishin_kanchi_level_filter.py`・`test_usgs_dedupe.py` | キャンセル報・Wolfx と P2P の二重通知／二重読み上げの防止・予想震度の見出し・地域名の解決・通知種類ごとの ON/OFF・地震感知情報のレベル絞り込み・USGS の重複防止 |
 | 取得・P2P 障害時の代替取得 | `test_quake_failover.py`・`test_quake_test_input.py`・`test_fetch_retry.py`・`test_fetch_network_errors.py`・`test_ws_helpers.py`・`test_startup_guard.py`・`test_quake_summary.py` | 代替取得と取得した XML の安全確認（DTD/ENTITY・UTF-16/32 の拒否）・取得失敗時の再試行と上限・想定内のネットワークエラーの扱い・WebSocket 再接続ループ・起動時の既存情報の扱い・地震サマリーの集計 |
 | 津波 | `test_tsunami_speech.py`・`test_tsunami_alert_wiring.py`・`test_tsunami_yomiage.py`・`test_tsunami_validity.py` | 読み上げ文・二重読み上げ防止（P2P・気象庁の両経路から届いても二重にならないこと）・テンプレート・津波予報の有効期限（表示・続報での数え直し・注意報/警報/解除での取り消し・期限切れ通知） |
-| 読み上げ | `test_yomiage.py`・`test_eew_yomiage_integration.py`・`test_quake_yomiage_integration.py`・`test_yomiage_other_cogs.py`・`test_yomiage_test.py`・`test_speech_queue_order.py` | テンプレートの展開・検証・既定の文言が変わらないこと・`--test_yomiage`・読み上げキューの取り出し順 |
+| 読み上げ | `test_yomiage.py`・`test_eew_yomiage_integration.py`・`test_quake_yomiage_integration.py`・`test_yomiage_other_cogs.py`・`test_yomiage_test.py`・`test_speech_queue_order.py`・`test_proc_util.py` | テンプレートの展開・検証・既定の文言が変わらないこと・`--test_yomiage`・読み上げキューの取り出し順・音声の合成・再生プロセスのタイムアウトと kill、再生時間の推定、固まったプレイヤーで音声ワーカーが止まらないこと |
 | GIS 地図・予報円 | `test_gis_finalize.py`・`test_gis_long_period_area.py`・`test_gis_overseas_switch.py`・`test_gis_station_star.py`・`test_gis_theme_icon.py`・`test_gis_thread_safety.py`・`test_gis_wave_overlay.py`・`test_travel_time.py`・`test_wave_table_model.py`・`test_eew_wave.py`・`test_eew_wave_integration.py`・`test_estimated_intensity.py` | 遠地地震向け地図への自動切り替え・テーマ／震度アイコン・描画倍率のスレッド分離・長周期の区域塗り・P波・S波の円（走時表・描かない条件・ズーム）・推計震度分布図 |
 | 強震モニタ | `test_kyoshin_decode_failure.py`・`test_kyoshin_log_filter.py`・`test_kyoshin_maintenance.py`・`test_kyoshin_notify.py`・`test_kyoshin_notify_loop.py`・`test_kyoshin_phase.py`・`test_maintenance.py` | 受信・通知の集約・揺れの強さの段階・画像のデコード失敗・通知ループのエラー処理・ログ抑制・メンテナンスモード（状態管理と `/qtl_maintenance`） |
 | Web ダッシュボード | `test_dashboard_auth.py`・`test_dashboard_gis_payload.py`・`test_dashboard_logs.py`・`test_dashboard_security.py`・`test_web_static.py`・`test_estimated_web.py` | トークン認証・静的配信（許可リスト・`.env` を狙うパス探索の拒否）・秘密が返らないこと・セキュリティヘッダー・ログ閲覧 API・推計震度分布図 API・地図データ |
 | Discord コマンド・設定 | `test_command_access.py`・`test_qtl_logs_command.py`・`test_status_history_view.py`・`test_runtime_settings.py`・`test_env_writer.py`・`test_channels.py` | `/qtl_status`・`/qtl_logs` の権限と表示・`/qtl_config`（再起動不要の設定変更）・`.env` の安全な書き換え・通知チャンネルの複数指定 |
 | 購読通知 | `test_subscriptions.py`・`test_subscribe_cog.py` | 都道府県・震度の判定（地震情報・EEW）・保存（0600・破損時の退避・人数上限）・重複防止・ephemeral 応答と他人の設定を見せないこと・DM／メンション配信・ログに ID を出さないこと |
-| 送信・Webhook・ログ・監視 | `test_discord_send.py`・`test_webhook_notify.py`・`test_webhook_event_urls.py`・`test_log_archive.py`・`test_log_mask.py`・`test_error_notify_handler.py`・`test_error_notify_queue.py`・`test_gateway_history.py`・`test_apm_expected_errors.py` | 送信の再送（nonce 固定・指数バックオフ）・Webhook 通知・ログの圧縮保存と伏せ字・ERROR ログの管理者通知・回線断時の保留とまとめ送信・ゲートウェイ切断履歴・APM の想定内エラー |
+| 送信・Webhook・ログ・監視 | `test_discord_send.py`・`test_webhook_notify.py`・`test_webhook_event_urls.py`・`test_log_archive.py`・`test_log_mask.py`・`test_error_notify_handler.py`・`test_error_notify_queue.py`・`test_gateway_history.py`・`test_apm_expected_errors.py`・`test_deferred_send.py`・`test_notify_audio_independent_of_send.py`・`test_p2p_hub_supervisor.py`・`test_system_p2p_hub_status.py` | 送信の再送（nonce 固定・指数バックオフ）・Webhook 通知・ログの圧縮保存と伏せ字・ERROR ログの管理者通知・回線断時の保留とまとめ送信・ゲートウェイ切断履歴・APM の想定内エラー・背景送信（送信が失敗・遅延しても EEW・地震情報・津波の音声が鳴ること、例外の流れが従来どおりであること）・P2P ハブの監督と稼働表示 |
 | CLI・環境・依存 | `test_env_merge.py`・`test_env_bool.py`・`test_doctor.py`・`test_dependency_audit.py`・`test_test_runner_input.py` | `--merge_env`・真偽値の綴りミス警告・`--doctor`・`--audit_deps`・CLI テストの入力 JSON |
 
 ## 仕様メモ
@@ -163,7 +163,7 @@ QTL_Bot/
 │   ├── command_access.py        !status / /qtl_status の実行権限判定
 │   ├── subscriptions.py         購読設定の保存・震度/地域の判定・重複防止（Discord 非依存・純関数中心）
 │   ├── dashboard_auth.py        Web ダッシュボードのトークン認証（Bearer・ログイン・クッキー）
-│   ├── discord_send.py          Discord 送信の再送ヘルパー（一時的な失敗のみ再送）
+│   ├── discord_send.py          Discord 送信の再送ヘルパー（一時的な失敗のみ再送）・DeferredSend（送信を背景で先に開始し、読み上げ・効果音を待たせない）
 │   ├── webhook_notify.py        Webhook 通知（Discord / Slack・複数宛先・種別別の宛先）
 │   ├── channels.py           通知チャンネルの複数指定（カンマ区切り）・複数チャンネルへの同時送信
 │   ├── web_static.py         ダッシュボードの静的ファイル配信（許可リスト方式）・セキュリティヘッダー
@@ -182,9 +182,10 @@ QTL_Bot/
 │   ├── helpers.py            共通ヘルパー（時刻整形・震度変換など）
 │   ├── audio.py              AudioMixin／AudioClientMixin（読み上げ・MP3・EWS のキュー）
 │   ├── tts_engines.py        TTS エンジン（AquesTalkPi／ScratchTTS）
+│   ├── proc_util.py          外部プロセス（AquesTalkPi・ffmpeg・再生プレイヤー）の待機をタイムアウト付きで行い、時間切れ・キャンセル時に kill して回収
 │   ├── ews_signal.py         EWS の AFSK 信号音の合成
 │   ├── ws_helpers.py         WebSocket 自動再接続の共通ループ（切断時は接続時間をログに出す。接続できなかった場合のみ「再接続失敗 #N」）
-│   ├── p2p_ws_hub.py         P2P WebSocket の一元接続・code 別配信
+│   ├── p2p_ws_hub.py         P2P WebSocket の一元接続・code 別配信（監督付きで起動。想定外の例外で止まっても再開する）
 │   ├── quake_failover.py     P2P 障害時の代替取得（気象庁JSON/XML・Quake.One）と重複防止
 │   ├── startup_guard.py      起動時の「既存情報」判定の補助
 │   ├── eew_convert.py        P2P EEW → Wolfx 形式の変換、予想震度の整形（純関数）
