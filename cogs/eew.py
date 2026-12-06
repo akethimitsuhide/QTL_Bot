@@ -44,7 +44,7 @@ from collections import OrderedDict
 from datetime import datetime
 import logging
 
-from core.discord_send import send_with_retry
+from core.discord_send import DeferredSend, send_with_retry
 from core import runtime_settings as rs  # 通知の ON/OFF は実行時の値を読む
 from core.channels import resolve_channels
 from core.config import (
@@ -546,23 +546,32 @@ class EewCog(commands.Cog, AudioClientMixin):
                         is_plum=last_report["is_plum"],
                         enlarge_hypocenter_mark=True,
                     ))
-                await send_with_retry(channel, _label="EEW", **build_gis_message_kwargs(gis_images, embed))
-                if not is_test:
-                    record_delivery(True, "EEW")
-                    record_notification("EEW", title, data.get("Hypocenter", ""))
+                # 【2026-12-06 修正】通常報と同じく、送信は背景で先に開始し、読み上げ・キャンセル音は
+                # 送信の成否・遅延に左右されないようにする（送信結果は音声のあとで回収）。
+                pending_send = DeferredSend(send_with_retry(channel, _label="EEW", **build_gis_message_kwargs(gis_images, embed)))
                 if event_id == self.monitored_event_id:
                     self.monitored_event_id = None
                     if self.eew_monitor_timeout_task:
                         self.eew_monitor_timeout_task.cancel()
-                # キャンセル報の読み上げ（EEW_CANCEL。警報の読み上げと同じ高優先度）
-                await self.speak_local(
-                    _YOMI.render("EEW_CANCEL", build_eew_values(data, [])), 1
-                )
-                # キャンセル音（eewC）。play_eew_sound にキャンセル用の分岐があるが、
-                # ここで return するため従来は到達しない死んだコードだった
-                await self.play_eew_sound(data)
+                try:
+                    # キャンセル報の読み上げ（EEW_CANCEL。警報の読み上げと同じ高優先度）
+                    await self.speak_local(
+                        _YOMI.render("EEW_CANCEL", build_eew_values(data, [])), 1
+                    )
+                    # キャンセル音（eewC）。play_eew_sound にキャンセル用の分岐があるが、
+                    # ここで return するため従来は到達しない死んだコードだった
+                    await self.play_eew_sound(data)
+                finally:
+                    send_error = await pending_send.wait()
+                if send_error is not None:
+                    record_delivery(False, "EEW", str(send_error))
+                    raise send_error
+                if not is_test:
+                    record_delivery(True, "EEW")
+                    record_notification("EEW", title, data.get("Hypocenter", ""))
                 return
 
+            summary_embed = None   # 複数EEW中のまとめ Embed（本体 Embed の前に送る）
             if len(self.recent_eews) > 1:
                 embed_summary = discord.Embed(title="複数の緊急地震速報が発表されています", color=0xFF0000, timestamp=datetime.now())
                 summary_desc = ""
@@ -641,7 +650,7 @@ class EewCog(commands.Cog, AudioClientMixin):
                     suffix="\n\n（地域が多いため一部省略）"
                 )
                 embed_summary.description = summary_desc
-                await send_with_retry(channel, _label="EEW", embed=embed_summary)
+                summary_embed = embed_summary   # 送信は本体 Embed と合わせて背景で行う（下の DeferredSend）
 
             title_text = data.get('Title', '緊急地震速報')
             serial_text = "最終報" if is_final else f"第{serial}報"
@@ -791,25 +800,25 @@ class EewCog(commands.Cog, AudioClientMixin):
                     wave_overlay=wave_overlay,
                 ))
 
-            try:
-                await send_with_retry(channel, _label="EEW", **build_gis_message_kwargs(gis_images, embed))
-            except Exception as e:
-                record_delivery(False, "EEW", str(e))
-                raise
-            if not is_test:
-                record_delivery(True, "EEW")
-                record_notification("EEW", title, hypo if isinstance(hypo, str) else "")
-                # 【2026-09-09 追加】Web Dashboardの地図・表での履歴閲覧
-                # （/quake_map, /status/eew_history）向けに、record_notification
-                # とは別に、緯度経度等を含む機械可読な1行をqtlbot.logへ
-                # 追記する。詳細はcore/eew_history_log.py参照。
-                # is_cancel（キャンセル報）はbuild_eew_record側でNoneを
-                # 返すため自然にスキップされる（このif分岐に来る時点で
-                # is_cancelはFalse確定だが、念のためbuild_eew_record側にも
-                # ガードを残している）。
-                eew_record = build_eew_record(data, title)
-                if eew_record is not None:
-                    logger.info(format_eew_record_log_line(eew_record))
+            # 【2026-12-06 修正】Discord への送信は背景で先に開始し、読み上げ・効果音は送信を
+            # 待たずに進める。以前は「送信 → 音声」の直列で、送信が最終的に失敗すると例外で
+            # 末尾の except に飛び、読み上げ・効果音が丸ごとスキップされていた（Discord 障害・
+            # 回線の部分断のとき、受信できているのに警報音声だけ鳴らない）。再送や discord.py
+            # のタイムアウトの間も音声が待たされていた。送信結果は音声のあとで回収し、失敗なら
+            # 従来どおり記録して再送出する（呼び出し側の例外の流れは変えない）。
+            main_kwargs = build_gis_message_kwargs(gis_images, embed)
+
+            async def _send_all():
+                # 複数EEW中は、まとめ Embed → 本体 Embed の順を保つ。まとめ Embed の失敗は本体 Embed の
+                # 送信を妨げない（以前は例外で本体 Embed も音声も飛んでいた。失敗は下で警告ログに残す）。
+                if summary_embed is not None:
+                    try:
+                        await send_with_retry(channel, _label="EEW", embed=summary_embed)
+                    except Exception as e:
+                        logger.warning(f"EEW まとめ通知の送信に失敗しました（本体の通知は続行）: {type(e).__name__}: {e}")
+                await send_with_retry(channel, _label="EEW", **main_kwargs)
+
+            pending_send = DeferredSend(_send_all())
 
             if (is_final or is_cancel) and event_id == self.monitored_event_id:
                 self.monitored_event_id = None
@@ -827,8 +836,28 @@ class EewCog(commands.Cog, AudioClientMixin):
             # 読み上げ判定（何をどう読むか）を先に確定・実行し、
             # その後に効果音を鳴らす順序に統一することで、
             # 両者が同じ state を同時に触らないようにする。
-            await self.generate_and_speak_eew(data, cumulative_warn_areas, is_test=is_test)
-            await self.play_eew_sound(data, cumulative_warn_areas)
+            try:
+                await self.generate_and_speak_eew(data, cumulative_warn_areas, is_test=is_test)
+                await self.play_eew_sound(data, cumulative_warn_areas)
+            finally:
+                send_error = await pending_send.wait()
+            if send_error is not None:
+                record_delivery(False, "EEW", str(send_error))
+                raise send_error
+            if not is_test:
+                record_delivery(True, "EEW")
+                record_notification("EEW", title, hypo if isinstance(hypo, str) else "")
+                # 【2026-09-09 追加】Web Dashboardの地図・表での履歴閲覧
+                # （/quake_map, /status/eew_history）向けに、record_notification
+                # とは別に、緯度経度等を含む機械可読な1行をqtlbot.logへ
+                # 追記する。詳細はcore/eew_history_log.py参照。
+                # is_cancel（キャンセル報）はbuild_eew_record側でNoneを
+                # 返すため自然にスキップされる（このif分岐に来る時点で
+                # is_cancelはFalse確定だが、念のためbuild_eew_record側にも
+                # ガードを残している）。
+                eew_record = build_eew_record(data, title)
+                if eew_record is not None:
+                    logger.info(format_eew_record_log_line(eew_record))
 
         except Exception as e:
             record_delivery(False, "EEW", str(e))

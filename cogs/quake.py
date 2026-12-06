@@ -57,7 +57,7 @@ import traceback
 from datetime import datetime
 import logging
 
-from core.discord_send import send_with_retry
+from core.discord_send import DeferredSend, send_with_retry
 from core import runtime_settings as rs  # 通知フィルターは実行時の値を読む（再起動不要で変更可能）
 from core.channels import resolve_channels
 from core.config import (
@@ -547,29 +547,14 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
         gis_images = await self._render_quake_gis_map(issue_type, points, latitude, longitude)
         send_kwargs = build_gis_message_kwargs(gis_images, embed)
 
-        try:
-            await send_with_retry(channel, _label="地震情報", **send_kwargs)
-        except Exception as e:
-            # notify_quake は他のCogと異なりメソッド全体を包むtry/exceptを
-            # 持たない設計のため、送信箇所をピンポイントでtry/exceptし、
-            # 失敗記録のみ行って元の例外はそのまま再送出する
-            # （呼び出し元＝P2PWebSocketHubのディスパッチャが従来通り
-            # 例外を捕捉・ログ記録する挙動を変えないため）。
-            record_delivery(False, "地震情報", str(e))
-            raise
-        if not is_test:
-            record_delivery(True, "地震情報")
-            record_notification("地震情報", title, name_field)
-            # 【2026-09-06 追加】Web Dashboardの地図・表での履歴閲覧
-            # （/quake_map, /status/quake_history）向けに、record_notification
-            # とは別に、緯度経度等を含む機械可読な1行をqtlbot.logへ追記する。
-            # record_notificationはメモリ上のリングバッファ（最大50件、
-            # Bot再起動でリセット）のため、qtlbot.logのローテーション込みの
-            # 保持期間全体をカバーする履歴が必要な用途にはこちらを使う
-            # （詳細はcore/quake_history_log.py参照）。
-            quake_record = build_quake_record(data, title)
-            if quake_record is not None:
-                logger.info(format_quake_record_log_line(quake_record))
+        # 【2026-12-06 修正】Discord への送信は背景で先に開始し、読み上げ・効果音・EWS 信号音は
+        # 送信を待たずに進める。送信結果は関数の最後で回収する。以前は「送信 → 音声」の直列で、
+        # 送信が最終的に失敗すると例外で音声（津波警報時の EWS 信号音を含む）が丸ごとスキップされ、
+        # 再送の間も音声が待たされていた。
+        # notify_quake は他のCogと異なりメソッド全体を包むtry/exceptを持たない設計のため、
+        # 失敗時は記録のうえ従来どおり元の例外を再送出する（呼び出し元の _notify_quake_deduped は
+        # 例外のとき内容を「通知済み」に記録しない＝代替取得元からの再試行が効く。この挙動は維持）。
+        pending_send = DeferredSend(send_with_retry(channel, _label="地震情報", **send_kwargs))
 
         if issue_type == "ScalePrompt" and max_scale_val >= 55:
             now_dt = datetime.now()
@@ -669,6 +654,25 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
         if EWS_ENABLE and not is_test and dom_tsunami in ("Warning", "MajorWarning"):
             if self._should_play_ews(eq, hypo, dom_tsunami):
                 await self._play_ews_signal(dom_tsunami)
+
+        # ── 送信結果の回収（音声・EWS のあと） ──
+        send_error = await pending_send.wait()
+        if send_error is not None:
+            record_delivery(False, "地震情報", str(send_error))
+            raise send_error
+        if not is_test:
+            record_delivery(True, "地震情報")
+            record_notification("地震情報", title, name_field)
+            # 【2026-09-06 追加】Web Dashboardの地図・表での履歴閲覧
+            # （/quake_map, /status/quake_history）向けに、record_notification
+            # とは別に、緯度経度等を含む機械可読な1行をqtlbot.logへ追記する。
+            # record_notificationはメモリ上のリングバッファ（最大50件、
+            # Bot再起動でリセット）のため、qtlbot.logのローテーション込みの
+            # 保持期間全体をカバーする履歴が必要な用途にはこちらを使う
+            # （詳細はcore/quake_history_log.py参照）。
+            quake_record = build_quake_record(data, title)
+            if quake_record is not None:
+                logger.info(format_quake_record_log_line(quake_record))
 
     async def _render_quake_gis_map(self, issue_type: str, points: list, latitude, longitude) -> list:
         """

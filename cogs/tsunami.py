@@ -72,7 +72,7 @@ from datetime import datetime
 from collections import defaultdict
 import logging
 
-from core.discord_send import send_with_retry
+from core.discord_send import DeferredSend, send_with_retry
 from core import runtime_settings as rs  # 津波通知の ON/OFF は実行時の値を読む
 from core.channels import resolve_channels
 from core.config import (
@@ -783,13 +783,14 @@ class TsunamiCog(commands.Cog, AudioMixin):
                     gis_file = discord.File(io.BytesIO(gis_image_bytes), filename="gis_map.png")
                     embed.set_image(url="attachment://gis_map.png")
 
+            # 【2026-12-06 修正】Discord への送信は背景で先に開始し、読み上げ・EWS 信号音は送信を
+            # 待たずに進める。送信結果は最後に回収し、失敗なら従来どおり例外にする（末尾の except が
+            # 失敗記録とログを行う）。以前は「送信 → 音声」の直列で、送信が最終的に失敗すると
+            # 読み上げと EWS 信号音が丸ごとスキップされ、再送の間も音声が待たされていた。
+            send_kwargs = {"embed": embed}
             if gis_file:
-                await send_with_retry(channel, _label="津波", embed=embed, file=gis_file)
-            else:
-                await send_with_retry(channel, _label="津波", embed=embed)
-            if not is_test:
-                record_delivery(True, "津波情報")
-                record_notification("津波情報", title)
+                send_kwargs["file"] = gis_file
+            pending_send = DeferredSend(send_with_retry(channel, _label="津波", **send_kwargs))
 
             # ── 読み上げ文言 ──
             # 以前は「{title} が発表されました」の固定文言のみで、Embed本文には
@@ -847,6 +848,14 @@ class TsunamiCog(commands.Cog, AudioMixin):
             # 汚染しないよう、判定を経ずに毎回鳴らす。
             if EWS_ENABLE and not cancelled and max_grade in ("Warning", "MajorWarning") and ews_ok:
                 await self._play_ews_signal(max_grade)
+
+            # ── 送信結果の回収（読み上げ・EWS のあと） ──
+            send_error = await pending_send.wait()
+            if send_error is not None:
+                raise send_error
+            if not is_test:
+                record_delivery(True, "津波情報")
+                record_notification("津波情報", title)
         except Exception as e:
             record_delivery(False, "津波情報", str(e))
             logger.error(f"notify_tsunami エラー: {e}")
@@ -1962,15 +1971,14 @@ class TsunamiCog(commands.Cog, AudioMixin):
                     gis_file = discord.File(io.BytesIO(gis_image_bytes), filename="gis_map.png")
                     embed.set_image(url="attachment://gis_map.png")
 
+            # 【2026-12-06 修正】Discord への送信は背景で先に開始し、読み上げ・EWS 信号音は送信を
+            # 待たずに進める。送信結果は最後に回収し、失敗なら従来どおり例外にする（末尾の except が
+            # 失敗記録とログを行う）。以前は「送信 → 音声」の直列で、送信が最終的に失敗すると
+            # 読み上げと EWS 信号音が丸ごとスキップされ、再送の間も音声が待たされていた。
+            send_kwargs = {"embed": embed}
             if gis_file:
-                await send_with_retry(channel, _label="津波", embed=embed, file=gis_file)
-            else:
-                await send_with_retry(channel, _label="津波", embed=embed)
-            if not is_test:
-                record_delivery(True, "津波予報")
-                record_notification("津波予報", title)
-            logger.info(f"津波予報/警報通知完了: {title} max_level={max_level}")
-
+                send_kwargs["file"] = gis_file
+            pending_send = DeferredSend(send_with_retry(channel, _label="津波", **send_kwargs))
 
             # ── 読み上げ・音声 ──
             # 【2026-09-06 修正】notify_tsunami と同じ理由で、地震情報用
@@ -1997,6 +2005,15 @@ class TsunamiCog(commands.Cog, AudioMixin):
             ews_grade = ews_grade_map.get(max_level)
             if EWS_ENABLE and not is_cancelled and ews_grade and ews_ok:
                 await self._play_ews_signal(ews_grade)
+
+            # ── 送信結果の回収（読み上げ・EWS のあと） ──
+            send_error = await pending_send.wait()
+            if send_error is not None:
+                raise send_error
+            if not is_test:
+                record_delivery(True, "津波予報")
+                record_notification("津波予報", title)
+            logger.info(f"津波予報/警報通知完了: {title} max_level={max_level}")
 
         except Exception as e:
             record_delivery(False, "津波予報", str(e))

@@ -33,6 +33,13 @@ Webhook の送信は別タスクで、Discord 側の成否・再送とは独立�
 
 【最終的に失敗した場合】
 最後の例外をそのまま送出する。呼び出し側の既存の try/except・失敗記録は従来どおり動く。
+
+【背景送信（DeferredSend）】（2026-12-06 追加）
+緊急地震速報・地震情報・津波情報では、ローカルの読み上げ・効果音を Discord への送信の成否や
+遅延に左右させない。以前は「送信 → 音声」の順に直列で待っていたため、送信が最終的に失敗すると
+例外で音声がスキップされ、再送や discord.py の長いタイムアウトの間は音声も待たされた。
+DeferredSend は send_with_retry を背景タスクで先に開始し、呼び出し側は音声を進めたうえで、
+最後に wait() で結果（失敗なら例外オブジェクト）を回収して従来どおり再送出する。
 """
 import asyncio
 import logging
@@ -109,3 +116,67 @@ async def send_with_retry(channel, *args, _attempts: int | None = None, _label: 
                 f"→ {delay:.0f}秒後に再送します"
             )
             await asyncio.sleep(delay)
+
+
+# 背景送信タスクへの強い参照（asyncio はタスクを弱参照でしか持たないため、
+# 呼び出し側が途中で例外終了しても送信が途中で回収されないよう保持する）
+_BACKGROUND_SENDS: set = set()
+
+
+class DeferredSend:
+    """
+    send_with_retry を背景タスクで直ちに開始し、結果は後で wait() で回収する。
+
+    使い方（呼び出し側は async 関数の中で）:
+
+        pending = DeferredSend(send_with_retry(channel, _label="EEW", embed=embed))   # 送信を開始
+        await self.speak_local(...)                                    # 音声は送信を待たず進める
+        error = await pending.wait()                                   # 最後に結果を回収
+        if error is not None:
+            record_delivery(False, "EEW", str(error))
+            raise error                                                # 従来どおり呼び出し元へ
+
+    - 送信の失敗は例外で投げず、wait() の戻り値（例外オブジェクト）として返す。成功なら None。
+      再送出するかどうかは呼び出し側が決める（従来の例外の流れを変えないため）。
+    - wait() を待っている呼び出し元がキャンセルされた場合は、送信タスクも取り消して伝播する。
+    - 呼び出し側が wait() の前に例外で抜けても、送信タスクは完了まで続く（参照を保持する）。
+      その場合の送信失敗は send_with_retry が WARNING ログに残す。
+    - 添付の discord.File は送信タスクが使う。呼び出し側は DeferredSend に渡した後で再利用しないこと。
+    - 戻り値の Message は不要な呼び出し箇所（EEW・地震情報・津波）向けのため保持しない。
+    - send_with_retry の呼び出しは各 Cog 側で書く（Cog モジュールの send_with_retry を差し替える
+      既存テストがそのまま効くようにするため）。複数の送信を順番どおりに行う処理
+      （例: まとめ Embed → 本体 Embed）も、1つのコルーチンにまとめて渡せる。
+    """
+
+    __slots__ = ("_task",)
+
+    def __init__(self, coro):
+        self._task = asyncio.get_running_loop().create_task(coro)
+        _BACKGROUND_SENDS.add(self._task)
+        self._task.add_done_callback(self._on_done)
+
+    @staticmethod
+    def _on_done(task: "asyncio.Task") -> None:
+        _BACKGROUND_SENDS.discard(task)
+        # 誰も wait() しないまま失敗した場合に "Task exception was never retrieved" を
+        # 出さないため、例外を取り出して消費する（wait() される通常の経路では呼び出し側が扱う）
+        if not task.cancelled():
+            exc = task.exception()
+            if exc is not None:
+                logger.debug(f"背景送信が失敗しました: {type(exc).__name__}: {exc}")
+
+    @property
+    def done(self) -> bool:
+        return self._task.done()
+
+    async def wait(self):
+        """送信の完了を待つ。成功なら None、失敗なら例外オブジェクトを返す（投げない）。"""
+        try:
+            await self._task
+        except asyncio.CancelledError:
+            if not self._task.done():
+                self._task.cancel()
+            raise
+        except Exception as e:
+            return e
+        return None
