@@ -42,6 +42,7 @@ DeferredSend は send_with_retry を背景タスクで先に開始し、呼び�
 最後に wait() で結果（失敗なら例外オブジェクト）を回収して従来どおり再送出する。
 """
 import asyncio
+import time
 import logging
 import secrets
 
@@ -148,15 +149,17 @@ class DeferredSend:
       （例: まとめ Embed → 本体 Embed）も、1つのコルーチンにまとめて渡せる。
     """
 
-    __slots__ = ("_task",)
+    __slots__ = ("_task", "_started", "_finished")
 
     def __init__(self, coro):
+        self._started = time.monotonic()
+        self._finished: float | None = None
         self._task = asyncio.get_running_loop().create_task(coro)
         _BACKGROUND_SENDS.add(self._task)
         self._task.add_done_callback(self._on_done)
 
-    @staticmethod
-    def _on_done(task: "asyncio.Task") -> None:
+    def _on_done(self, task: "asyncio.Task") -> None:
+        self._finished = time.monotonic()
         _BACKGROUND_SENDS.discard(task)
         # 誰も wait() しないまま失敗した場合に "Task exception was never retrieved" を
         # 出さないため、例外を取り出して消費する（wait() される通常の経路では呼び出し側が扱う）
@@ -168,6 +171,11 @@ class DeferredSend:
     @property
     def done(self) -> bool:
         return self._task.done()
+
+    @property
+    def duration(self) -> float | None:
+        """送信の開始から完了までの秒数（再送の待ちを含む）。未完了なら None。遅延の計測用。"""
+        return None if self._finished is None else self._finished - self._started
 
     async def wait(self):
         """送信の完了を待つ。成功なら None、失敗なら例外オブジェクトを返す（投げない）。"""

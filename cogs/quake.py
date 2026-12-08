@@ -79,6 +79,7 @@ from core.yomiage import QUAKE_DEFAULTS, QUAKE_TAGS, TemplateSet
 from core.ews_signal import generate_ews_pcm
 from core.notification_log import record_notification
 from core.delivery_stats import record_delivery
+from core.metrics import NotifyTimer
 from core.quake_history_log import build_quake_record, format_quake_record_log_line
 from core.gis_render import (
     render_shindo_map, is_outside_japan_bbox, render_overseas_map, _STATION_ZOOM_MIN_SHINDO,
@@ -401,6 +402,10 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
         if data.get("_source") == "JMA":
             data = self._convert_jma_quake_to_p2p(data)
 
+        # 通知の遅延の計測（処理の開始を基準にする。テスト通知は記録しない）
+        timer = NotifyTimer("quake", enabled=not is_test,
+                            published_text=(data.get("issue") or {}).get("time"))
+
         issue_type = data.get("issue", {}).get("type", "Other")
         eq = data.get("earthquake", {})
         hypo = eq.get("hypocenter", {})
@@ -555,6 +560,7 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
         # 失敗時は記録のうえ従来どおり元の例外を再送出する（呼び出し元の _notify_quake_deduped は
         # 例外のとき内容を「通知済み」に記録しない＝代替取得元からの再試行が効く。この挙動は維持）。
         pending_send = DeferredSend(send_with_retry(channel, _label="地震情報", **send_kwargs))
+        timer.mark("prepare")            # 開始 → 送信の開始（主に地図の描画）
 
         if issue_type == "ScalePrompt" and max_scale_val >= 55:
             now_dt = datetime.now()
@@ -639,6 +645,7 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
 
         if not skip_speech:
             await self.speak_local(speak_text)
+            timer.mark("audio_queued")   # 開始 → 読み上げをキューへ積み終えるまで
 
         if not skip_speech:
             await self.play_quake_sound(data)
@@ -660,6 +667,7 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
         if send_error is not None:
             record_delivery(False, "地震情報", str(send_error))
             raise send_error
+        timer.send_done(pending_send)
         if not is_test:
             record_delivery(True, "地震情報")
             record_notification("地震情報", title, name_field)

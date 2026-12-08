@@ -289,3 +289,80 @@ def test_tsunami_audio_does_not_wait_for_slow_send(monkeypatch, which):
     _run(scenario())
     assert cog.ews == ["Warning"] and len(sent) == 1
     assert cog.delivery and cog.delivery[0][:2] in {(True, "津波情報"), (True, "津波予報")}
+
+
+# ───────────────────────── 遅延の計測（core/metrics） ─────────────────────────
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from core import metrics  # noqa: E402
+
+
+@pytest.fixture
+def latency(monkeypatch):
+    fresh = metrics.LatencyStats()
+    monkeypatch.setattr(metrics, "latency", fresh)
+    return fresh
+
+
+def _jst_now_text(seconds_ago=2):
+    jst = timezone(timedelta(hours=9))
+    return (datetime.now(jst) - timedelta(seconds=seconds_ago)).strftime("%Y/%m/%d %H:%M:%S")
+
+
+def test_eew_records_stage_latencies(eew, latency):
+    _run(eew.notify_eew(_report(AnnouncedTime=_jst_now_text())))
+    stages = latency.summary()["eew"]
+    assert set(stages) == {"source_delay", "prepare", "audio_queued", "send"}
+    assert stages["source_delay"]["last"] >= 1.0
+    assert stages["prepare"]["last"] <= stages["audio_queued"]["last"] + 0.5
+
+
+def test_eew_test_notifications_are_not_recorded(eew, latency):
+    _run(eew.notify_eew(_report(), is_test=True))
+    assert latency.summary() == {}
+
+
+def test_eew_failed_send_is_not_recorded_as_send_latency(eew, latency):
+    async def down(kw):
+        raise _SendDown("discord down")
+
+    eew.send_behavior = down
+    _run(eew.notify_eew(_report()))
+    stages = latency.summary().get("eew", {})
+    assert "send" not in stages                           # 失敗した送信の所要時間は統計に混ぜない
+    assert "prepare" in stages and "audio_queued" in stages
+
+
+def test_quake_records_stage_latencies(monkeypatch, latency):
+    cog = _quake_cog(monkeypatch)
+    sent = []
+
+    async def ok(channel, **kw):
+        sent.append(kw)
+
+    monkeypatch.setattr(quake_mod, "send_with_retry", ok)
+    data = _detail_scale()
+    data["issue"]["time"] = _jst_now_text()
+    _run(cog.notify_quake(data))
+    stages = latency.summary()["quake"]
+    assert {"source_delay", "prepare", "audio_queued", "send"} <= set(stages)
+
+
+@pytest.mark.parametrize("which", ["p2p", "jma"])
+def test_tsunami_records_stage_latencies(monkeypatch, latency, which):
+    cog = _tsunami_cog(monkeypatch)
+
+    async def ok(channel, **kw):
+        pass
+
+    monkeypatch.setattr(tsunami_mod, "send_with_retry", ok)
+    if which == "p2p":
+        data = _p2p()
+        data["issue"]["time"] = _jst_now_text()
+        _run(cog.notify_tsunami(data))
+    else:
+        data = _jma()
+        data["Head"]["ReportDateTime"] = (datetime.now(timezone(timedelta(hours=9))) - timedelta(seconds=2)).isoformat()
+        _run(cog.notify_tsunami_forecast(data))
+    stages = latency.summary()["tsunami"]
+    assert {"source_delay", "prepare", "send"} <= set(stages)

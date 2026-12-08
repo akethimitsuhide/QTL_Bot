@@ -85,3 +85,23 @@ def test_unawaited_failure_is_consumed_and_reference_released():
         return len(discord_send._BACKGROUND_SENDS)
 
     assert asyncio.run(scenario()) == 0
+
+
+def test_duration_measures_the_send_itself():
+    """送信の開始から完了までの所要時間を持つ（通知遅延の計測に使う）。未完了なら None。"""
+    async def scenario():
+        release = asyncio.Event()
+
+        async def send():
+            await release.wait()
+
+        pending = DeferredSend(send())
+        before = pending.duration
+        await asyncio.sleep(0.05)
+        release.set()
+        await pending.wait()
+        return before, pending.duration
+
+    before, after = asyncio.run(scenario())
+    assert before is None
+    assert 0.04 <= after < 2

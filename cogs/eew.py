@@ -67,6 +67,7 @@ from core.helpers import (
 from core.audio import AudioClientMixin
 from core.notification_log import record_notification
 from core.delivery_stats import record_delivery
+from core.metrics import NotifyTimer
 from core.eew_history_log import build_eew_record, format_eew_record_log_line
 from core.eew_convert import (
     convert_p2p_eew_to_wolfx, extract_alert_regions,
@@ -467,6 +468,9 @@ class EewCog(commands.Cog, AudioClientMixin):
             except Exception:
                 logger.error(f"購読通知の起動に失敗:\n{traceback.format_exc()}")
 
+        # 通知の遅延の計測（処理の開始を基準にする。テスト通知は記録しない）
+        timer = NotifyTimer("eew", enabled=not is_test, published_text=data.get("AnnouncedTime"))
+
         try:
             event_id = data.get("EventID")
             serial = int(data.get("Serial", 1))
@@ -819,6 +823,7 @@ class EewCog(commands.Cog, AudioClientMixin):
                 await send_with_retry(channel, _label="EEW", **main_kwargs)
 
             pending_send = DeferredSend(_send_all())
+            timer.mark("prepare")        # 開始 → 送信の開始（主に地図の描画）
 
             if (is_final or is_cancel) and event_id == self.monitored_event_id:
                 self.monitored_event_id = None
@@ -838,12 +843,14 @@ class EewCog(commands.Cog, AudioClientMixin):
             # 両者が同じ state を同時に触らないようにする。
             try:
                 await self.generate_and_speak_eew(data, cumulative_warn_areas, is_test=is_test)
+                timer.mark("audio_queued")   # 開始 → 読み上げをキューへ積み終えるまで
                 await self.play_eew_sound(data, cumulative_warn_areas)
             finally:
                 send_error = await pending_send.wait()
             if send_error is not None:
                 record_delivery(False, "EEW", str(send_error))
                 raise send_error
+            timer.send_done(pending_send)
             if not is_test:
                 record_delivery(True, "EEW")
                 record_notification("EEW", title, hypo if isinstance(hypo, str) else "")

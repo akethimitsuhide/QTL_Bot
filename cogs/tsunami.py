@@ -107,6 +107,7 @@ from core.gis_data import ensure_gis_data_ready
 from core.ews_signal import generate_ews_pcm
 from core.notification_log import record_notification
 from core.delivery_stats import record_delivery
+from core.metrics import NotifyTimer
 
 logger = logging.getLogger("QTLBot")
 
@@ -631,6 +632,10 @@ class TsunamiCog(commands.Cog, AudioMixin):
         if not channel:
             return
 
+        # 通知の遅延の計測（処理の開始を基準にする。テスト通知は記録しない）
+        timer = NotifyTimer("tsunami", enabled=not is_test,
+                            published_text=(data.get("issue") or {}).get("time"))
+
         try:
             cancelled = data.get("cancelled", False)
             areas = data.get("areas", [])
@@ -791,6 +796,7 @@ class TsunamiCog(commands.Cog, AudioMixin):
             if gis_file:
                 send_kwargs["file"] = gis_file
             pending_send = DeferredSend(send_with_retry(channel, _label="津波", **send_kwargs))
+            timer.mark("prepare")        # 開始 → 送信の開始（主に地図の描画）
 
             # ── 読み上げ文言 ──
             # 以前は「{title} が発表されました」の固定文言のみで、Embed本文には
@@ -853,6 +859,7 @@ class TsunamiCog(commands.Cog, AudioMixin):
             send_error = await pending_send.wait()
             if send_error is not None:
                 raise send_error
+            timer.send_done(pending_send)
             if not is_test:
                 record_delivery(True, "津波情報")
                 record_notification("津波情報", title)
@@ -1699,6 +1706,10 @@ class TsunamiCog(commands.Cog, AudioMixin):
         if not channel:
             return
 
+        # 通知の遅延の計測（処理の開始を基準にする。テスト通知は記録しない）
+        timer = NotifyTimer("tsunami", enabled=not is_test,
+                            published_text=(detail.get("Head") or {}).get("ReportDateTime"))
+
         # 気象庁公式資料準拠の警報レベルマッピング。
         # 00=津波なし, 50=津波警報・大津波警報の解除, 51=津波警報,
         # 52=大津波警報, 53=大津波警報(新規発表/切替),
@@ -1979,6 +1990,7 @@ class TsunamiCog(commands.Cog, AudioMixin):
             if gis_file:
                 send_kwargs["file"] = gis_file
             pending_send = DeferredSend(send_with_retry(channel, _label="津波", **send_kwargs))
+            timer.mark("prepare")        # 開始 → 送信の開始（主に地図の描画）
 
             # ── 読み上げ・音声 ──
             # 【2026-09-06 修正】notify_tsunami と同じ理由で、地震情報用
@@ -2010,6 +2022,7 @@ class TsunamiCog(commands.Cog, AudioMixin):
             send_error = await pending_send.wait()
             if send_error is not None:
                 raise send_error
+            timer.send_done(pending_send)
             if not is_test:
                 record_delivery(True, "津波予報")
                 record_notification("津波予報", title)
