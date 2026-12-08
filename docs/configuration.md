@@ -321,6 +321,9 @@
 | `WEB_DASHBOARD_TOKEN` | （空） | アクセストークン。設定すると `/health` 以外の全ページ・APIで認証が必要になる。空の場合は認証なし |
 | `STATUS_HISTORY_INTERVAL` | 300 | `GET /dashboard`・`GET /status/history` 用のスナップショット記録間隔（秒） |
 | `STATUS_HISTORY_MAXLEN` | 288 | 保持するスナップショットの最大件数（古いものから自動破棄。デフォルトは300秒間隔で24時間分） |
+| `WATCHDOG_ENABLE` | true | ウォッチドッグ（systemd 連携・P2P の沈黙検知・イベントループ遅延の警告）を動かす。詳細は [運用リファレンス](operations.md) の「監視」 |
+| `WATCHDOG_SILENCE_SEC` | 900 | 接続中の P2P から、この秒数のあいだ何も届かなければ管理者へ通知する。0 で無効 |
+| `WATCHDOG_LOOP_LAG_WARN_SEC` | 5.0 | イベントループの遅れがこの秒数を超えたら警告ログを出す。0 で無効 |
 
 `WEB_DASHBOARD_HOST=0.0.0.0` にする場合は、`WEB_DASHBOARD_ALLOWED_IPS` で許可する IP を絞ることを強く推奨する（絞らないと、ネットワークによっては外部から誰でも `/status` 等にアクセスできる）。
 

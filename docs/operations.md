@@ -58,9 +58,10 @@ python3 bot.py --audit_deps
 
 | エンドポイント | 内容 |
 |:---|:---|
-| `GET /status` | 稼働状況の JSON（`system`・`eew`・`api_status`・`recv_count`・`monitoring`・`tasks`・`delivery`・`gateway`・`memory_usage_mb` など）。`ping_ms` は Discord ゲートウェイ切断中は `null`。`gateway` は Discord との接続状態（`connected`）と、起動後の切断履歴（開始・復旧・継続時間。新しい順で最大20件）・累計切断回数・合計時間・最長時間で、`/dashboard` の「Discord接続」と「Discord 切断履歴」に表示される（メモリ上のみ、Bot 再起動でリセット） |
+| `GET /status` | 稼働状況の JSON（`system`・`eew`・`api_status`・`recv_count`・`monitoring`・`tasks`・`delivery`・`gateway`・`memory_usage_mb`・`latency`・`watchdog` など）。`ping_ms` は Discord ゲートウェイ切断中は `null`。`gateway` は Discord との接続状態（`connected`）と、起動後の切断履歴（開始・復旧・継続時間。新しい順で最大20件）・累計切断回数・合計時間・最長時間で、`/dashboard` の「Discord接続」と「Discord 切断履歴」に表示される（メモリ上のみ、Bot 再起動でリセット） |
 | `GET /health` | 軽量ヘルスチェック（`{"status": "online"}`） |
 | `GET /health/full` | Wolfx・JMA・P2P（・USGS）の疎通確認（`overall_status`・各 API の `ok`／`latency_ms`／`error`）。30秒キャッシュ。P2P ハブの受信タスクが止まっているときも `overall_status` は `degraded` になる |
+| `GET /metrics` | Prometheus テキスト形式のメトリクス（通知の各段階の所要時間・P2P ハブの状態・イベントループの遅れ・メモリ）。`/health` と違い**認証対象**で、Bearer トークンで scrape できる（下記「監視」） |
 | `GET /status/history` | CPU・メモリ・ディスク・受信件数の推移（`STATUS_HISTORY_INTERVAL` 秒ごと、メモリ上のみ）。`?format=csv` で CSV（UTF-8 BOM付き） |
 | `GET /status/notifications` | 実際に送信した通知の履歴（`?limit=N`。`qtlbot.log` にも記録され再起動後も残る） |
 | `GET /status/quake_history`・`/status/eew_history` | `qtlbot.log` ベースの地震情報・EEW の履歴（座標つき） |
@@ -134,3 +135,65 @@ curl http://localhost:8080/health/full | jq
 | `--refresh_gis_data` | GIS データの強制再取得 |
 | `--backfill_quake_history` | 過去の地震情報を P2P API から `qtlbot.log` へ補完 |
 | `--test_*` | CLI テスト（[開発者向け情報](development.md) の「CLIテスト」） |
+
+## 監視（ウォッチドッグ・通知遅延）
+
+「プロセスは生きているのに何も通知できない」「接続は維持されているのに P2P から何も届かない」といった、ログにも通知にも現れにくい障害に自分で気付くための仕組みと、通知がどれだけ遅れているかを実機の数字で見るための仕組み。
+
+### ウォッチドッグ（`core/watchdog.py`）
+
+`WATCHDOG_ENABLE=true`（既定）のとき、Bot 起動時に監視ループを1本動かす。依存の追加はない。
+
+| 機能 | 内容 |
+|:---|:---|
+| systemd 連携 | systemd 配下で `WatchdogSec=` を設定している場合だけ動く。起動時に `READY=1`、イベントループが応答している間は定期的に `WATCHDOG=1`（周期は最大10秒、`WatchdogSec` が短いときはその半分以下）、終了時に `STOPPING=1` を送る。イベントループが固まると `WATCHDOG=1` が止まり、`WatchdogSec` の経過後に systemd が再起動する。P2P ハブの監督タスクが停止したままのときも、生存通知を止めて再起動に任せる。`systemctl status` の `Status:` 欄に P2P の接続状態と最終受信からの秒数を表示する |
+| P2P の沈黙検知 | 接続中なのに `WATCHDOG_SILENCE_SEC`（既定900秒）のあいだ P2P から何も届かなければ、ERROR ログで管理者チャンネルへ通知する（継続中は1回だけ。再開すると INFO で知らせる）。未接続はハブ自身のフォールバック・通知の担当なので対象外 |
+| ループ遅延の警告 | 監視ループの周期が `WATCHDOG_LOOP_LAG_WARN_SEC`（既定5秒）以上遅れたら警告ログ（同期処理でループが塞がれているサイン。1分に1回まで） |
+
+systemd のユニットファイルの設定例:
+
+```ini
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=60
+Restart=always
+RestartSec=5
+ExecStartPre=/usr/bin/python3 bot.py --doctor
+ExecStart=/usr/bin/python3 bot.py
+```
+
+- `Type=notify` なら、`READY=1` を受け取るまで起動完了とみなさない。`Type=simple` のままでも、`WatchdogSec=` と `NotifyAccess=main` があればウォッチドッグは動く（`READY=1` は無視される）。
+- `WatchdogSec` は、起動処理や重い同期処理でループが止まりうる時間より長くする（60秒以上を推奨）。systemd 配下でない場合、systemd 連携は何もせず、沈黙検知とループ遅延の警告だけ動く。
+- 沈黙検知が誤検知になる環境では、`/metrics` の `qtl_p2p_hub_ignored_messages_total`（対象外として破棄した受信数）の増え方を見て、`WATCHDOG_SILENCE_SEC` を大きくするか 0 にして無効化する。
+
+### 通知遅延の計測と `/metrics`
+
+EEW・地震情報・津波の通知で、段階ごとの所要時間をメモリ上のリングバッファ（種類×段階ごとに直近200件）に記録する。Bot の再起動でリセットされ、外部 DB や追加の依存は使わない。テスト通知（`--test_*`・`/qtl_test` 等）は記録しない。
+
+| 段階（`stage`） | 意味 |
+|:---|:---|
+| `source_delay` | 発表時刻から、Bot が処理を始めるまで。Bot の外側の遅れ・受信の遅れを含む**参考値**（時計のずれで負になる値や1時間超は記録しない。P2P の EEW は `issue.time` の意味が仕様で未確認） |
+| `prepare` | 処理の開始から、Discord 送信の開始まで（主に地図の描画にかかる時間） |
+| `audio_queued` | 処理の開始から、読み上げをキューへ積み終えるまで（EEW・地震情報） |
+| `send` | Discord への送信そのもの（再送の待ちを含む）にかかった時間。送信に失敗したものは含めない |
+
+`kind` は `eew`・`quake`・`tsunami`。`GET /status` の `latency` で直近200件の p50／p95／max／last を、`GET /metrics` で Prometheus の summary 形式（分位点は直近200件、`_sum`・`_count` は起動からの累計）を確認できる。このほか `/metrics` には、P2P ハブの状態（`qtl_p2p_hub_task_alive`・`qtl_p2p_hub_connected`・`qtl_p2p_hub_silence_seconds`・`qtl_p2p_hub_messages_total{type}` など）、`qtl_event_loop_lag_seconds`、`qtl_process_resident_memory_bytes`、`qtl_uptime_seconds` がある。
+
+```bash
+# 動作確認（WEB_DASHBOARD_TOKEN を設定している場合）
+curl -H "Authorization: Bearer <トークン>" http://localhost:<WEB_DASHBOARD_PORT>/metrics
+```
+
+```yaml
+# Prometheus の scrape 設定例
+scrape_configs:
+  - job_name: qtl_bot
+    metrics_path: /metrics
+    authorization:
+      credentials: <WEB_DASHBOARD_TOKEN>
+    static_configs:
+      - targets: ["<ホスト>:<WEB_DASHBOARD_PORT>"]
+```
+
+`prepare` が大きければ地図の描画が通知を遅らせている（GIS_MAP の設定や描画の同時実行数を見直す）、`send` が大きければ Discord 側・回線側の遅れ、`source_delay` が大きければ取得元の遅れ、というように、遅れの原因を切り分けられる。

@@ -29,6 +29,7 @@
 P2P地震情報 WebSocket が使えないときに、地震情報（震度速報・震源に関する情報・各地の震度に関する情報）を代替の取得元から通知する。
 
 - **接続の一元管理**: `core/p2p_ws_hub.py` の `P2PWebSocketHub` が WebSocket 接続を1本だけ保持し、code ごとに各 Cog へ配信する（551→地震情報、552→津波、556→EEW、9611→地震感知情報）。P2P の接続数上限（IP あたり2本）に対応するため。ハブは監督付きで起動し、想定外の例外で止まっても5秒後に再開する。受信タスクが止まっているときは、`!status` に「[NG] 停止」と表示し、`/status` の `tasks.p2p_ws_hub` は `stopped`、`/health/full` は `degraded` になる。
+- **自己監視と通知遅延の計測**: ウォッチドッグ（`core/watchdog.py`）が、systemd への生存通知（`WatchdogSec=` 設定時。ループが固まれば systemd が再起動）・P2P の沈黙検知（管理者へ通知）・イベントループ遅延の警告を行う。EEW・地震情報・津波では、発表→処理開始→地図の準備→送信までの所要時間を記録し、`/status` の `latency` と認証付きの `/metrics`（Prometheus 形式）で見られる。詳細は [運用リファレンス](operations.md) の「監視」。
 - **切り替え条件**（どちらか早い方）: 連続接続失敗が `P2P_FAILOVER_THRESHOLD`（既定5）回に達する、または接続できていない状態が `P2P_FAILOVER_DISCONNECT_SECONDS`（既定0＝切断した瞬間）秒続く。
 - **取得元**（`QUAKE_FAILOVER_SOURCES`、既定 `quake_one,jma_json`。先頭から順に試す）: Quake.One（http のみの第三者配信のため入力を検証する。震度速報・震源に関する情報の段階は無く最終形のみ届く）、気象庁HPのJSON。気象庁防災情報XML（`jma_xml`）は既定の対象外で、指定すれば使える（XML は DTD/ENTITY 宣言・UTF-16/32・2MB 超を破棄してからパースする）。取得した電文は P2P の JMAQuake（code=551）互換形式に変換し、通常と同じ通知処理を通す（フッターに「P2P地震情報の障害のため〇〇から取得」と表示）。
 - **復旧**: WebSocket が `P2P_FAILOVER_RECOVERY_SECONDS`（既定60）秒以上連続して接続できたら失敗カウントをリセットする。切断・接続失敗のあとに再接続した場合は、さらに `P2P_FAILOVER_HOLD_SECONDS`（既定600＝10分）が経つまで代替取得を続けてから停止する（途中で再び切断したら続行し、次の再接続で数え直す。起動時に一発で接続できた場合は対象外）。WebSocket の再接続はフォールバック中も続ける。

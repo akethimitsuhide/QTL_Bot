@@ -98,7 +98,7 @@ python3 -m pytest tests/ -q
 | Web ダッシュボード | `test_dashboard_auth.py`・`test_dashboard_gis_payload.py`・`test_dashboard_logs.py`・`test_dashboard_security.py`・`test_web_static.py`・`test_estimated_web.py` | トークン認証・静的配信（許可リスト・`.env` を狙うパス探索の拒否）・秘密が返らないこと・セキュリティヘッダー・ログ閲覧 API・推計震度分布図 API・地図データ |
 | Discord コマンド・設定 | `test_command_access.py`・`test_qtl_logs_command.py`・`test_status_history_view.py`・`test_runtime_settings.py`・`test_env_writer.py`・`test_channels.py` | `/qtl_status`・`/qtl_logs` の権限と表示・`/qtl_config`（再起動不要の設定変更）・`.env` の安全な書き換え・通知チャンネルの複数指定 |
 | 購読通知 | `test_subscriptions.py`・`test_subscribe_cog.py` | 都道府県・震度の判定（地震情報・EEW）・保存（0600・破損時の退避・人数上限）・重複防止・ephemeral 応答と他人の設定を見せないこと・DM／メンション配信・ログに ID を出さないこと |
-| 送信・Webhook・ログ・監視 | `test_discord_send.py`・`test_webhook_notify.py`・`test_webhook_event_urls.py`・`test_log_archive.py`・`test_log_mask.py`・`test_error_notify_handler.py`・`test_error_notify_queue.py`・`test_gateway_history.py`・`test_apm_expected_errors.py`・`test_deferred_send.py`・`test_notify_audio_independent_of_send.py`・`test_p2p_hub_supervisor.py`・`test_system_p2p_hub_status.py` | 送信の再送（nonce 固定・指数バックオフ）・Webhook 通知・ログの圧縮保存と伏せ字・ERROR ログの管理者通知・回線断時の保留とまとめ送信・ゲートウェイ切断履歴・APM の想定内エラー・背景送信（送信が失敗・遅延しても EEW・地震情報・津波の音声が鳴ること、例外の流れが従来どおりであること）・P2P ハブの監督と稼働表示 |
+| 送信・Webhook・ログ・監視 | `test_discord_send.py`・`test_webhook_notify.py`・`test_webhook_event_urls.py`・`test_log_archive.py`・`test_log_mask.py`・`test_error_notify_handler.py`・`test_error_notify_queue.py`・`test_gateway_history.py`・`test_apm_expected_errors.py`・`test_deferred_send.py`・`test_notify_audio_independent_of_send.py`・`test_p2p_hub_supervisor.py`・`test_system_p2p_hub_status.py`・`test_metrics.py`・`test_watchdog.py` | 送信の再送（nonce 固定・指数バックオフ）・Webhook 通知・ログの圧縮保存と伏せ字・ERROR ログの管理者通知・回線断時の保留とまとめ送信・ゲートウェイ切断履歴・APM の想定内エラー・背景送信（送信が失敗・遅延しても EEW・地震情報・津波の音声が鳴ること、例外の流れが従来どおりであること）・P2P ハブの監督と稼働表示・遅延統計と /metrics の形式、sd_notify・沈黙検知・ループ遅延の警告、通知処理が各段階の遅延を記録すること |
 | CLI・環境・依存 | `test_env_merge.py`・`test_env_bool.py`・`test_doctor.py`・`test_dependency_audit.py`・`test_test_runner_input.py` | `--merge_env`・真偽値の綴りミス警告・`--doctor`・`--audit_deps`・CLI テストの入力 JSON |
 
 ## 仕様メモ
@@ -182,6 +182,8 @@ QTL_Bot/
 │   ├── helpers.py            共通ヘルパー（時刻整形・震度変換など）
 │   ├── audio.py              AudioMixin／AudioClientMixin（読み上げ・MP3・EWS のキュー）
 │   ├── tts_engines.py        TTS エンジン（AquesTalkPi／ScratchTTS）
+│   ├── metrics.py            通知の各段階の所要時間の統計（直近200件）と、/metrics（Prometheus テキスト形式）の組み立て
+│   ├── watchdog.py           systemd ウォッチドッグ連携（sd_notify）・P2P の沈黙検知・イベントループ遅延の警告
 │   ├── proc_util.py          外部プロセス（AquesTalkPi・ffmpeg・再生プレイヤー）の待機をタイムアウト付きで行い、時間切れ・キャンセル時に kill して回収
 │   ├── ews_signal.py         EWS の AFSK 信号音の合成
 │   ├── ws_helpers.py         WebSocket 自動再接続の共通ループ（切断時は接続時間をログに出す。接続できなかった場合のみ「再接続失敗 #N」）
