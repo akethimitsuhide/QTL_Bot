@@ -44,3 +44,26 @@ def test_stats_without_task_alive_are_treated_as_running():
 
 def test_not_started_is_not_running():
     assert _cog(None)._p2p_hub_running() is False
+
+
+# ───────────────────────── /metrics（2026-12-06追加） ─────────────────────────
+def test_metrics_endpoint_requires_authentication():
+    from core.dashboard_auth import PUBLIC_PATHS
+    assert "/metrics" not in PUBLIC_PATHS                # /health と違い、認証対象
+
+
+def test_watchdog_snapshot_is_none_when_disabled():
+    cog = _cog(None)
+    assert cog._watchdog_snapshot() is None
+
+
+def test_watchdog_snapshot_comes_from_the_watchdog():
+    class _Wd:
+        def snapshot(self):
+            return {"loop_lag_sec": 0.1}
+
+    bot = _Bot(None)
+    bot.watchdog = _Wd()
+    cog = object.__new__(system_mod.SystemCog)
+    cog.bot = bot
+    assert cog._watchdog_snapshot() == {"loop_lag_sec": 0.1}

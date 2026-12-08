@@ -313,6 +313,18 @@ RESOURCE_CHECK_INTERVAL     = _env_int("RESOURCE_CHECK_INTERVAL", 3600)
 # 外部DB等は使用しない（Bot再起動でリセットされる）。
 STATUS_HISTORY_INTERVAL = _env_int("STATUS_HISTORY_INTERVAL", 300)
 STATUS_HISTORY_MAXLEN   = _env_int("STATUS_HISTORY_MAXLEN", 288)
+
+# ===============================
+# ウォッチドッグ（systemd 連携・沈黙検知）【2026-12-06 追加】
+# ===============================
+# WATCHDOG_ENABLE: 監視ループを動かす。systemd 配下（WatchdogSec 設定あり）なら、イベントループが
+#   生きている間だけ定期的に WATCHDOG=1 を送る（固まったら systemd が再起動する）。systemd 配下で
+#   なくても、P2P の沈黙検知とイベントループ遅延の警告は動く。
+# WATCHDOG_SILENCE_SEC: 接続中の P2P から、この秒数のあいだ何も届かなければ管理者へ通知する（0 で無効）。
+# WATCHDOG_LOOP_LAG_WARN_SEC: イベントループの遅れがこの秒数を超えたら警告ログを出す（0 で無効）。
+WATCHDOG_ENABLE            = _env_bool("WATCHDOG_ENABLE", True)
+WATCHDOG_SILENCE_SEC       = max(0, _env_int("WATCHDOG_SILENCE_SEC", 900))
+WATCHDOG_LOOP_LAG_WARN_SEC = max(0.0, _env_float("WATCHDOG_LOOP_LAG_WARN_SEC", 5.0))
 DISK_WARNING_THRESHOLD      = _env_int("DISK_WARNING_THRESHOLD", 80)
 DISK_ERROR_THRESHOLD        = _env_int("DISK_ERROR_THRESHOLD", 90)
 

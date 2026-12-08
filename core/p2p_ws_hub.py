@@ -162,6 +162,9 @@ class P2PWebSocketHub:
         }
         self._recv_count: dict[str, int] = {key: 0 for key in CODE_TO_KEY.values()}
         self._ignored_count = 0
+        # 最後に何らかのメッセージ（対象外 code を含む）を受信した時刻（monotonic）。
+        # 接続は生きているのに何も届かなくなる「沈黙」を、watchdog が検知するために使う
+        self._last_message_monotonic: float | None = None
         # 監督タスク（start() で起動した run_supervised）と、その再起動回数
         self._task: asyncio.Task | None = None
         self._supervisor_restarts = 0
@@ -250,6 +253,8 @@ class P2PWebSocketHub:
         # フォールバックを続ける（起動時に一発で接続できた場合は対象外）
         hold = self._hold_seconds if self._consecutive_failures > 0 else 0.0
         self._ws_connected = True
+        # 接続した時点を「最後の活動」とみなす（再接続直後に古い時刻で沈黙と誤検知しない）
+        self._last_message_monotonic = time.monotonic()
         self._down_since = None
         self._down_epoch += 1                       # 進行中の disconnect_check を無効化
         self._connect_seq += 1
@@ -378,6 +383,7 @@ class P2PWebSocketHub:
                 )
 
     async def _handle_message(self, raw: str) -> None:
+        self._last_message_monotonic = time.monotonic()
         try:
             data = json.loads(raw)
         except Exception:
@@ -482,6 +488,12 @@ class P2PWebSocketHub:
         exc = task.exception()
         logger.error(f"P2P ハブのタスクが終了しました（受信が停止しています）: {exc!r}")
 
+    def silence_seconds(self) -> float | None:
+        """最後にメッセージを受信してからの秒数。まだ一度も受信していなければ None。"""
+        if self._last_message_monotonic is None:
+            return None
+        return max(0.0, time.monotonic() - self._last_message_monotonic)
+
     def is_running(self) -> bool:
         """監督タスクが動いているか（!status・/health の稼働表示用）。"""
         return self._task is not None and not self._task.done()
@@ -491,6 +503,9 @@ class P2PWebSocketHub:
         return {
             "task_alive": self.is_running(),
             "supervisor_restarts": self._supervisor_restarts,
+            "connected": self._ws_connected,
+            "failover_active": self._failover_active,
+            "silence_seconds": self.silence_seconds(),
             "recv_count": dict(self._recv_count),
             "ignored_count": self._ignored_count,
             "dedupe_cache_sizes": {

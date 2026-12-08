@@ -98,3 +98,32 @@ def test_start_keeps_task_and_reports_liveness():
         return alive_running, hub.is_running(), hub.get_stats()["task_alive"]
 
     assert asyncio.run(scenario()) == ((True, True), False, False)
+
+
+# ───────────────────────── 沈黙検知用の統計（2026-12-06追加） ─────────────────────────
+def test_stats_report_connection_and_silence():
+    async def scenario():
+        hub = _hub({"v": False})
+        before = hub.get_stats()
+        hub._on_ws_connect()
+        connected = hub.get_stats()
+        await hub._handle_message('{"code": 555, "areas": []}')     # 対象外 code でも「受信した」と数える
+        after = hub.get_stats()
+        return before, connected, after
+
+    before, connected, after = asyncio.run(scenario())
+    assert before["connected"] is False and before["silence_seconds"] is None
+    assert connected["connected"] is True and connected["silence_seconds"] is not None
+    assert after["ignored_count"] == 1 and 0 <= after["silence_seconds"] < 2
+    assert after["failover_active"] is False
+
+
+def test_reconnect_resets_silence_clock():
+    """再接続した時点を最後の活動とみなす（古い時刻で沈黙と誤検知しない）。"""
+    async def scenario():
+        hub = _hub({"v": False})
+        hub._last_message_monotonic = 1.0                # 遠い過去
+        hub._on_ws_connect()
+        return hub.silence_seconds()
+
+    assert asyncio.run(scenario()) < 2

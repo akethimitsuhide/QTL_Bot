@@ -461,6 +461,26 @@ async def main():
             await bot.add_cog(KyoshinMonitorCog(bot))
             logger.info("KyoshinMonitorCog を登録しました")
 
+            # ── ウォッチドッグ（systemd 連携・P2P 沈黙検知・イベントループ遅延の警告） ──
+            # WATCHDOG_ENABLE=false で無効化できる。systemd 配下でなければ、沈黙検知と遅延警告だけ動く
+            from core.config import (
+                WATCHDOG_ENABLE, WATCHDOG_SILENCE_SEC, WATCHDOG_LOOP_LAG_WARN_SEC,
+            )
+            if WATCHDOG_ENABLE:
+                from core.watchdog import Watchdog
+                watchdog = Watchdog(
+                    bot,
+                    silence_limit_sec=WATCHDOG_SILENCE_SEC,
+                    lag_warn_sec=WATCHDOG_LOOP_LAG_WARN_SEC,
+                )
+                bot.watchdog = watchdog
+                watchdog.start()
+                logger.info(
+                    "ウォッチドッグを起動しました"
+                    f"（systemd 連携: {'有効' if watchdog.systemd_enabled else '無効'}、"
+                    f"P2P 沈黙検知: {WATCHDOG_SILENCE_SEC}秒）"
+                )
+
             logger.info("bot.start() 実行中...")
             await bot.start(BOT_TOKEN)
         except Exception as e:

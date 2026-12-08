@@ -86,6 +86,7 @@ from core.error_notify_handler import AdminErrorLogHandler, SKIP_ATTR
 from core.error_notify_queue import PendingErrorQueue, build_flush_text, is_network_error
 from core.gateway_history import GatewayHistory
 from core.delivery_stats import get_delivery_stats
+from core.metrics import latency as latency_stats, build_metrics_text
 from core.quake_history_log import load_quake_history, display_record
 from core.log_view import list_log_files, find_log_file, read_entries, parse_level, LEVELS, MAX_TAIL
 from core.eew_history_log import load_eew_history, display_record as display_eew_record
@@ -495,6 +496,11 @@ class SystemCog(commands.Cog):
             return hub.get_stats()
         except Exception:
             return None
+
+    def _watchdog_snapshot(self) -> dict | None:
+        """ウォッチドッグの状態（無効・未起動なら None）。"""
+        wd = getattr(self.bot, "watchdog", None)
+        return wd.snapshot() if wd is not None else None
 
     def _p2p_hub_running(self) -> bool:
         """
@@ -1490,6 +1496,10 @@ class SystemCog(commands.Cog):
                     },
                     "tasks": tasks_info,
                     "delivery": get_delivery_stats(window_hours=24.0),
+                    # 通知の各段階の所要時間（秒。直近200件の p50/p95/max。kind: eew・quake・tsunami）
+                    "latency": latency_stats.summary(),
+                    # ウォッチドッグ（イベントループの遅れ・P2P 沈黙の警告状態）。無効なら null
+                    "watchdog": self._watchdog_snapshot(),
                     # 後方互換フィールド
                     "last_eew": {
                         "event_id": self._eew_attr("last_eew_event_id"),
@@ -1511,6 +1521,22 @@ class SystemCog(commands.Cog):
         async def health_handler(request):
             """GET /health - ヘルスチェック"""
             return web.json_response({"status": "online"})
+
+        async def metrics_handler(request):
+            """GET /metrics - Prometheus テキスト形式のメトリクス（認証対象）"""
+            try:
+                sample = self._sample_resource_usage()
+                body = build_metrics_text(
+                    uptime_sec=time.time() - self._start_time,
+                    memory_mb=sample["memory_mb"] if sample else None,
+                    hub_stats=self._p2p_hub_stats(),
+                    watchdog=self._watchdog_snapshot(),
+                )
+                return web.Response(text=body, content_type="text/plain", charset="utf-8",
+                                    headers={"Cache-Control": "no-store"})
+            except Exception as e:
+                logger.error(f"Web ダッシュボード /metrics エラー: {e}")
+                return web.Response(text="# error\n", status=500, content_type="text/plain")
 
         async def health_full_handler(request):
             """GET /health/full - 詳細ヘルスチェック（各 API の疎通確認）"""
@@ -1815,6 +1841,8 @@ class SystemCog(commands.Cog):
                 )
             self._web_app.router.add_get("/health", health_handler)
             self._web_app.router.add_get("/health/full", health_full_handler)
+            # Prometheus 用。/health と違い認証対象（Bearer トークンで scrape できる）
+            self._web_app.router.add_get("/metrics", metrics_handler)
 
             self._web_runner = web.AppRunner(self._web_app)
             await self._web_runner.setup()
