@@ -25,7 +25,7 @@ def _cog():
     cog.eew_state = {}
     cog.spoken, cog.mp3 = [], []
 
-    async def speak_local(text, priority=2):
+    async def speak_local(text, priority=2, **kw):
         cog.spoken.append((priority, text))
 
     async def play_mp3(key):

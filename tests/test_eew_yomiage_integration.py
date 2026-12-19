@@ -14,7 +14,7 @@ def _cog():
     cog.eew_state = {"E1": {}}
     cog.spoken = []
 
-    async def speak_local(text, priority=2):
+    async def speak_local(text, priority=2, **kw):
         cog.spoken.append((priority, text))
 
     cog.speak_local = speak_local
@@ -66,7 +66,7 @@ def _cancel_cog(monkeypatch):
     cog.monitored_event_id = None
     cog.eew_monitor_timeout_task = None
 
-    async def speak_local(text, priority=2):
+    async def speak_local(text, priority=2, **kw):
         cog.spoken.append((priority, text))
 
     async def play_eew_sound(data, cumulative_warn_areas=None):
