@@ -899,6 +899,7 @@ class EewCog(commands.Cog, AudioClientMixin):
 
         text = ""
         priority = 3
+        replace_key = None   # 推定震度・震源の更新は、同じ EventID の再生待ちの古い更新と置き換える
 
         # 【2026-11修正】Wolfx と P2P の両経路から同じ第1報が届くと、2回目も「初報」として
         # 読み上げ直していた（実機の警報で「緊急地震速報。…」が2回読まれた）。すでに同じ種別
@@ -931,13 +932,18 @@ class EewCog(commands.Cog, AudioClientMixin):
             elif intensity_changed:
                 priority = 2
                 text = _YOMI.render("EEW_UPDATE_INTENSITY", values)
+                replace_key = f"eew-update:{event_id}"
 
             elif hypo != prev_hypo:
                 priority = 3
                 text = _YOMI.render("EEW_UPDATE_HYPO", values)
+                replace_key = f"eew-update:{event_id}"
 
         if text:
-            await self.speak_local(text, priority)
+            if replace_key is not None:
+                await self.speak_local(text, priority, replace_key=replace_key)
+            else:
+                await self.speak_local(text, priority)
 
         if state is not None:
             state["last_warn_areas"] = set(current_warn_areas)

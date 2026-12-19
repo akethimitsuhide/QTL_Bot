@@ -82,6 +82,7 @@ def _player_timeout_sec(audio_out: bytes) -> float:
 # 取り出されてしまう（実機で、先に積んだ「推定最大震度6弱」より後に積んだ「5強」が先に
 # 読み上げられ、最後に聞こえるのが古い情報になった）。同じ優先度は到着順（FIFO）にする。
 _speech_seq = itertools.count()
+_SPEECH_LATEST_MAX = 1000   # replace_key ごとの最新番号の保持数の上限（古いキーから捨てる）
 
 # MP3（効果音）キューの取り出し順（2026-12-19 追加）。小さいほど先に再生する。
 # 【経緯】実機（2026-12-18 北海道東方沖）で、警報チャイム（high_alert）が先に積まれた
@@ -150,10 +151,10 @@ class AudioClientMixin:
             )
         return audio_cog
 
-    async def speak_local(self, text: str, priority: int = 2):
+    async def speak_local(self, text: str, priority: int = 2, replace_key: str | None = None):
         audio_cog = self._get_audio_cog()
         if audio_cog is not None:
-            await audio_cog.speak_local(text, priority)
+            await audio_cog.speak_local(text, priority, replace_key=replace_key)
 
     async def play_mp3(self, key: str):
         audio_cog = self._get_audio_cog()
@@ -177,11 +178,27 @@ class AudioMixin:
         self.audio_files     : dict[str, str]  # キー → ファイル名
     """
 
-    async def speak_local(self, text: str, priority: int = 2):
+    async def speak_local(self, text: str, priority: int = 2, replace_key: str | None = None):
+        """読み上げキューに追加する。
+
+        replace_key（2026-12-19 追加）: 同じキーで再生待ちの古い読み上げを無効にして、
+        この読み上げに置き換える。EEW の推定震度の更新など「新しい報が来たら古い待機分は
+        読む意味がない」場合に使う（実機で、新しい「5弱」を積んだ後に古い「4」が遅れて
+        読み上げられ、最後に聞こえるのが古い情報になった）。再生中のものは止めない。
+        """
         if not text or not text.strip():
             return
         try:
-            self.speech_queue.put_nowait((priority, next(_speech_seq), text))
+            seq = next(_speech_seq)
+            self.speech_queue.put_nowait((priority, seq, text, replace_key))
+            if replace_key is not None:
+                latest = self.__dict__.setdefault("_speech_latest", {})
+                if latest.get(replace_key, -1) >= 0:
+                    logger.info(f"音声キュー: 再生待ちの古い読み上げを新しい報に置き換え key={replace_key}")
+                latest.pop(replace_key, None)       # 挿入順を更新（古いキーから間引くため）
+                latest[replace_key] = seq
+                while len(latest) > _SPEECH_LATEST_MAX:
+                    del latest[next(iter(latest))]
             logger.info(
                 f"音声キュー追加 [優先度{priority}] "
                 f"(深さ: {self.speech_queue.qsize()}/{SPEECH_QUEUE_MAXSIZE}): {text[:60]}"
@@ -190,6 +207,16 @@ class AudioMixin:
             logger.warning(
                 f"音声キューが満杯です (深さ: {self.speech_queue.qsize()}): {text[:60]} はスキップされました"
             )
+
+    def _speech_is_stale(self, seq: int, replace_key: str | None) -> bool:
+        """取り出した読み上げが、同じ replace_key のより新しい読み上げに置き換えられていれば True。
+
+        優先度が違うと新しい方が先に取り出されることがあるため、キーごとの「最新の通し番号」は
+        取り出した後も残し、それより古い通し番号は常に古いものとして扱う。
+        """
+        if replace_key is None:
+            return False
+        return self.__dict__.get("_speech_latest", {}).get(replace_key, -1) > seq
 
     async def speech_worker(self):
         if TTS_ENGINE == "aquestalk" and not AQUESTALK_PATH:
@@ -206,7 +233,11 @@ class AudioMixin:
 
         while not self.bot.is_closed():
             try:
-                priority, _seq, text = await self.speech_queue.get()
+                priority, _seq, text, replace_key = await self.speech_queue.get()
+                if self._speech_is_stale(_seq, replace_key):
+                    logger.info(f"音声再生スキップ（新しい報に置き換え済み）: {text[:60]}")
+                    self.speech_queue.task_done()
+                    continue
                 queue_size = self.speech_queue.qsize()
 
                 if queue_size >= queue_warn_threshold:
