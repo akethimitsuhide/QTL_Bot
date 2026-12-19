@@ -892,7 +892,13 @@ class OtherInfoCog(commands.Cog, AudioMixin):
                     "情報名": title_text, "発生時刻": time_speak, "震源": hypo_name,
                     "マグニチュード": str(magnitude), "深さ": depth_str,
                 })
-            await self.speak_local(speak_text)
+                speak_priority = 2
+            else:
+                # 【2026-12-19】後発地震注意情報などは、直前に積まれた震源要素更新・長周期地震動の
+                # 読み上げ（優先度2）より先に読み上げる（実機で、後発地震注意情報の読み上げが
+                # 直前の震源要素更新の読み上げに約9秒待たされた）。再生中のものは止めない。
+                speak_priority = 1
+            await self.speak_local(speak_text, priority=speak_priority)
 
         except Exception as e:
             record_delivery(False, "気象庁その他", str(e))
