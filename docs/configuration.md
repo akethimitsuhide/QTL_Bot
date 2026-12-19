@@ -249,7 +249,7 @@
 | `FFMPEG_PATH` | ffmpeg | ScratchTTS のピッチシフトに使う ffmpeg のコマンド／パス（PATH が通っていない場合は絶対パス） |
 | `AUDIO_PLAYER` | aplay | 音声再生コマンド（`aplay` / `mpg123` 等） |
 | `SPEECH_QUEUE_MAXSIZE` | 200 | 音声読み上げキューの最大サイズ（優先度の小さい順に読み上げ、同じ優先度は到着順） |
-| `MP3_QUEUE_MAXSIZE` | 50 | MP3 再生キューの最大サイズ |
+| `MP3_QUEUE_MAXSIZE` | 50 | MP3 再生キューの最大サイズ（共通 AudioCog は優先度順: 警報 → キャンセル → 予報 → 最終報・更新 → その他、同じ優先度は到着順。更新音は再生待ちに残っている間は積み増さない） |
 
 `TTS_ENGINE=scratchtts` では、取得した音声を ffmpeg で約3セミトーンピッチアップして再生する（`ffmpeg` が必要）。`--starter` で選ばなかった方のエンジンの設定行は `.env` 内でコメントアウトされる。
 
