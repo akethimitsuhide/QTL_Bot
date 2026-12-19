@@ -97,7 +97,7 @@ from core.channels import RETRYABLE_EXCEPTIONS, resolve_channels
 from core.config import (
     CHANNEL_IDS, KYOSHIN_CHANNEL_IDS, ENABLE_KYOSHIN,
     KYOSHIN_IMAGE_DELAY_SEC, KYOSHIN_IMAGE_STEP_SEC,
-    KYOSHIN_IMAGE_MAX_RETRY,
+    KYOSHIN_IMAGE_MAX_RETRY, KYOSHIN_LATEST_LAG_SEC,
     KYOSHIN_RECV_JMA_S_ENABLE, KYOSHIN_RECV_LMONI_ENABLE, KYOSHIN_RECV_VIBRATION_ENABLE,
     KYOSHIN_RECV_IMAGE_INTERVAL_SEC, KYOSHIN_RECV_VIBRATION_INTERVAL_SEC,
     KYOSHIN_VIBRATION_DETECT_LEVEL, KYOSHIN_NOTIFY_ENABLE, KYOSHIN_NOTIFY_ON_EEW,
@@ -239,7 +239,8 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
 
         # 【2026-09-09 追加／2026-10-27 変更】不正な画像の集計ウィンドウ。
         # _record_decode_result 参照。配信元(NIED)は HTTP 200 のまま0バイトや
-        # 途中で切れたGIFを散発的に返す（実測で約1%）。毎回WARNINGを出すと
+        # 途中で切れたGIFを返す（2026-10の実測で約1%。2026-12-19に、最新の画像を直後に取得すると約3割が
+        # 不正と判明。KYOSHIN_LATEST_LAG_SEC 参照）。毎回WARNINGを出すと
         # ログノイズになるため、ウィンドウ内の「不正件数/取得件数」を集計し、
         # 閾値を超えたとき（＝連続的な異常のとき）だけWARNINGを出す。
         self._decode_window_start_mono: float | None = None
@@ -561,7 +562,8 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
         KYOSHIN_DECODE_FAILURE_LOG_INTERVAL_SEC 秒ごとのウィンドウで集計する。
 
         【2026-10-27変更】配信元(NIED)は HTTP 200 のまま0バイトや途中で切れた GIF を
-        散発的に返す（実測で約1%。再取得しても直らない配信元側の事象）。散発は想定内なので
+        返す（2026-10の実測で約1%。再取得しても直らない。2026-12-19に、書き込み途中の最新画像を
+        取得したことが主因と判明し、KYOSHIN_LATEST_LAG_SEC 秒前の画像を取得するようにした）。散発は想定内なので
         1件ごとはDEBUGのみ。ウィンドウ末に「不正件数 >= WARN_MIN_COUNT かつ
         不正割合 >= WARN_RATIO」のときだけWARNINGを出す（配信停止・仕様変更など連続的な
         異常の検知用）。それ未満はDEBUGの集計1行のみ。
@@ -794,16 +796,23 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
         """
         実際に存在する最新の jma_s 画像をダウンロードする。
 
-        まず latest.json から配信中の最新時刻を取得し、その時刻ちょうどの
-        画像を1回だけ取得する。latest.json取得・当該時刻画像取得のいずれかに
+        まず latest.json から配信中の最新時刻を取得し、その KYOSHIN_LATEST_LAG_SEC 秒前の
+        時刻の画像を1回だけ取得する。latest.json取得・当該時刻画像取得のいずれかに
         失敗した場合は、現在時刻から少し過去に遡りながら探索する従来方式に
         フォールバックする。
+
+        【2026-12-19】最新の画像を直後に取得すると、書き込み途中の画像（0バイト・4096バイトで
+        途切れた GIF）が約3割で返り、配信元のキャッシュに残って直後の再取得でも直らない。
+        完成後の画像を最初に取得するため、最新から KYOSHIN_LATEST_LAG_SEC 秒（既定5）前を取る。
         """
         latest_dt = await self._fetch_latest_image_time()
-        self._last_image_time_jst = latest_dt  # 取得失敗時は None（画像の古さの計測は省略）
-        if latest_dt is not None:
-            ts = latest_dt.strftime("%Y%m%d%H%M%S")
-            url = f"{JMA_S_BASE}/{latest_dt.strftime('%Y%m%d')}/{ts}.jma_s.gif"
+        target_dt = (
+            latest_dt - timedelta(seconds=KYOSHIN_LATEST_LAG_SEC) if latest_dt is not None else None
+        )
+        self._last_image_time_jst = target_dt  # 取得失敗時は None（画像の古さの計測は省略）
+        if target_dt is not None:
+            ts = target_dt.strftime("%Y%m%d%H%M%S")
+            url = f"{JMA_S_BASE}/{target_dt.strftime('%Y%m%d')}/{ts}.jma_s.gif"
             try:
                 async with self.session.get(url, timeout=aiohttp.ClientTimeout(total=5)) as resp:
                     if resp.status == 200:

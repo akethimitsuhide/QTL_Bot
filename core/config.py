@@ -506,6 +506,12 @@ EWS_POSTTONE_SEC   = float(os.getenv("EWS_POSTTONE_SEC", "0.2"))
 KYOSHIN_IMAGE_DELAY_SEC      = _env_int("KYOSHIN_IMAGE_DELAY_SEC", 6)         # 秒。NIED側の配信遅延を見込んで遡る基準秒数
 KYOSHIN_IMAGE_STEP_SEC       = _env_int("KYOSHIN_IMAGE_STEP_SEC", 3)          # 秒。画像が見つからない場合にさらに遡るステップ幅
 KYOSHIN_IMAGE_MAX_RETRY      = _env_int("KYOSHIN_IMAGE_MAX_RETRY", 4)         # 回。画像検索の最大リトライ回数
+# 【2026-12-19 追加】latest.json が示す最新画像から何秒前の画像を取得するか（0〜30）。
+# 配信元(NIED)は、最新の画像を書き込み途中のまま返すことがある（0バイト、または4096バイトで
+# 途切れた GIF）。実測（HTTP 200・X-Cache-Status: HIT。取得の直後の再取得でも直らない）で、
+# 最新から0〜4秒前の画像は約3割が不正、5秒前の画像は60回中0回だった。完成後の画像を最初に
+# 取得するための遅延で、検知・通知がその分だけ遅れる。0 にすると従来どおり最新を取得する。
+KYOSHIN_LATEST_LAG_SEC       = max(0, min(30, _env_int("KYOSHIN_LATEST_LAG_SEC", 5)))
 
 # 【2026-10-05 再設計】強震モニタ・長周期地震動モニタ・振動レベルの受信と通知を
 # cogs/kyoshin_monitor.py に集約した（以前は EewCog.vibration_monitor_loop が
@@ -710,7 +716,8 @@ KYOSHIN_SLOW_FETCH_THRESHOLD_SEC = float(os.getenv("KYOSHIN_SLOW_FETCH_THRESHOLD
 
 # 【2026-09-09 追加／2026-10-27 変更】不正な画像（0バイト・途中で切れたGIF等）の
 # 集計ウィンドウ（秒）。配信元(NIED)は HTTP 200 のまま不正な画像を散発的に
-# 返す（実測で約1%、再取得しても直らない）。毎回WARNINGを出すとログノイズで
+# 返す（2026-10 の実測で約1%、再取得しても直らない。2026-12-19 の実測では、最新の画像を直後に
+# 取得すると約3割が不正で、原因は書き込み途中の画像の取得。KYOSHIN_LATEST_LAG_SEC 参照）。毎回WARNINGを出すとログノイズで
 # 本当の異常が埋もれるため、このウィンドウ内の「不正件数 / 取得件数」を集計し、
 # 下記の閾値を超えたときだけWARNINGを出す（それ未満はDEBUGの集計1行のみ。
 # 1件ごとの詳細は常にDEBUG。cogs/kyoshin_monitor.py._record_decode_result 参照）。
