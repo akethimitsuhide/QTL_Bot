@@ -201,6 +201,7 @@
 | `KYOSHIN_IMAGE_DELAY_SEC` | 6 | `latest.json` 取得失敗時のフォールバック探索で遡る基準秒数 |
 | `KYOSHIN_IMAGE_STEP_SEC` | 3 | フォールバック探索で画像が見つからない場合に遡るステップ幅（秒） |
 | `KYOSHIN_IMAGE_MAX_RETRY` | 4 | フォールバック探索の最大リトライ回数 |
+| `KYOSHIN_LATEST_LAG_SEC` | 5 | `latest.json` の最新時刻から何秒前の画像を取得するか（0〜30）。配信元は最新の画像を書き込み途中のまま返すことがあり（0バイト・4096バイトで途切れた GIF）、最新から0〜4秒前の画像は約3割が不正、5秒前は60回中0回だった（実測 2026-12-19）。揺れの検知・通知がその分だけ遅れる。0 で従来どおり最新を取得 |
 | `KYOSHIN_RECV_JMA_S_ENABLE` | true | 強震モニタ（`jma_s`）を受信するか。無効にすると画像解析による揺れ検知もできない |
 | `KYOSHIN_RECV_LMONI_ENABLE` | true | 長周期地震動モニタ（LMoni, `abrspmx_s`）の画像を受信するか（通知の表示用） |
 | `KYOSHIN_RECV_VIBRATION_ENABLE` | true | 振動レベル（kwatch-24h.net）を受信するか。有効だと常時受信し、`KYOSHIN_VIBRATION_DETECT_LEVEL`以上で揺れを検知とみなす |
@@ -217,7 +218,7 @@
 | `KYOSHIN_DEBUG_SAVE_IMAGE` | false | イベント確定時の元画像をローカル保存するか（事後検証用） |
 | `KYOSHIN_DEBUG_IMAGE_DIR` | ./kyoshin_debug_images | デバッグ画像の保存先ディレクトリ |
 | `KYOSHIN_SLOW_FETCH_THRESHOLD_SEC` | 0.5 | 画像のデコード＋観測点サンプリングの所要時間がこの秒数を超えたらWARNINGログを出す（Raspberry Pi等でのCPU負荷の把握用） |
-| `KYOSHIN_DECODE_FAILURE_LOG_INTERVAL_SEC` | 300 | 不正な画像（配信元が返す0バイト・途中で切れたGIF。実測で約1%）の集計ウィンドウ（秒）。このウィンドウ内の「不正件数/取得件数」が下の2つの閾値を満たしたときだけWARNINGを出す（それ未満はDEBUGの集計1行のみ。1件ごとの詳細は常にDEBUG） |
+| `KYOSHIN_DECODE_FAILURE_LOG_INTERVAL_SEC` | 300 | 不正な画像（配信元が返す0バイト・途中で切れたGIF。`KYOSHIN_LATEST_LAG_SEC` 秒前の画像を取得すれば約1%以下）の集計ウィンドウ（秒）。このウィンドウ内の「不正件数/取得件数」が下の2つの閾値を満たしたときだけWARNINGを出す（それ未満はDEBUGの集計1行のみ。1件ごとの詳細は常にDEBUG） |
 | `KYOSHIN_DECODE_FAILURE_WARN_RATIO` | 0.2 | WARNINGを出す不正画像の割合（0.0〜1.0）。通常の散発では出ず、配信停止・仕様変更など連続的な異常のときだけ出る |
 | `KYOSHIN_DECODE_FAILURE_WARN_MIN_COUNT` | 5 | WARNINGを出す最小の不正件数（取得件数が少ないウィンドウでの誤警告防止） |
 | `KYOSHIN_DETECT_VIBRATION_SOUND` | true | 強震モニタの揺れ検知の通知時に、EEW発表時の通知と同じ振動レベル音（`lv100`/`lv1000`/`lv2000`）を鳴らすか（EEW発表時の通知では常に鳴らす）。判定基準は`core.kyoshin_shared.vibration_tier`で共通化している。既に音声再生待ちがある間は積み増さない。音は振動レベルの受信1回につき1回（`KYOSHIN_RECV_VIBRATION_INTERVAL_SEC` の間隔）で、通知ループの間隔には従わない |
