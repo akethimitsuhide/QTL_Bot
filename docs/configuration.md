@@ -149,7 +149,7 @@
 | `QUAKE_FAILOVER_POLL_SECONDS` | 10 | フォールバック中の取得間隔（秒、最小5） |
 | `QUAKE_ONE_POLL_SECONDS` | 6 | Quake.One の `list.json` の取得間隔（秒）。既定6秒＝10回/分。6秒未満（10回/分を超える頻度）は指定できず6に切り上げる。詳細の取得は数えない |
 | `P2P_FAILOVER_CATCHUP_MINUTES` | 30 | フォールバックが通知対象にする情報の新しさ（分、最小1）。発表がこれより古い情報は通知済みとみなして通知しない |
-| `QUAKE_FAILOVER_SOURCES` | quake_one,jma_json | 取得元の優先順（カンマ区切り。`quake_one`＝Quake.One、`jma_json`＝気象庁HP JSON、`jma_xml`＝気象庁XML〔既定の対象外〕） |
+| `QUAKE_FAILOVER_SOURCES` | quake_one,jma_json | 取得元の優先順（カンマ区切り。`quake_one`＝Quake.One、`jma_json`＝気象庁HP JSON、`jma_xml`＝気象庁XML〔既定の対象外〕）。Quake.One は**非商用に限り利用可**（商用で運用する場合は `jma_json` だけにする。詳細は [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)） |
 
 ### P2P 地震感知情報設定
 | 変数名 | 既定値 | 説明 |

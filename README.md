@@ -105,7 +105,7 @@ python3 bot.py            # 起動
 | P2P地震情報 | 地震情報・津波・EEW・地震感知情報 | WebSocket 1本（自動再接続） |
 | Wolfx | EEW | WebSocket |
 | 気象庁 | 津波・火山・長周期・推計震度・走時表 | HTTP ポーリング |
-| Quake.One | 地震情報の代替取得 | HTTP |
+| Quake.One | 地震情報の代替取得（**非商用に限り利用可**。商用で運用する場合は `QUAKE_FAILOVER_SOURCES=jma_json` にする） | HTTP |
 | 防災科研（強震モニタ）・kwatch-24h | 揺れの検知・振動レベル | 画像・値の取得 |
 | USGS | 海外の地震 | HTTP |
 
