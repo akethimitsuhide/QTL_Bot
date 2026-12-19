@@ -49,7 +49,8 @@ class AudioCog(commands.Cog, AudioMixin):
 
         self.speech_queue = asyncio.PriorityQueue(maxsize=SPEECH_QUEUE_MAXSIZE)
         self.speech_task: asyncio.Task | None = None
-        self.mp3_queue = asyncio.Queue(maxsize=MP3_QUEUE_MAXSIZE)
+        # 優先度付き（警報チャイムを予報・更新音より先に再生する。core/audio.py の MP3_PRIORITY）
+        self.mp3_queue = asyncio.PriorityQueue(maxsize=MP3_QUEUE_MAXSIZE)
         self.mp3_task: asyncio.Task | None = None
 
         # EEW用・地震情報用の両方のMP3キーをここに統合する。

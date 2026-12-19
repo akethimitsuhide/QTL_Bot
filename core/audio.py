@@ -83,6 +83,22 @@ def _player_timeout_sec(audio_out: bytes) -> float:
 # 読み上げられ、最後に聞こえるのが古い情報になった）。同じ優先度は到着順（FIFO）にする。
 _speech_seq = itertools.count()
 
+# MP3（効果音）キューの取り出し順（2026-12-19 追加）。小さいほど先に再生する。
+# 【経緯】実機（2026-12-18 北海道東方沖）で、警報チャイム（high_alert）が先に積まれた
+# 予報チャイム（eew3）の再生後まで約2秒待たされた。警報系を先着順の列の前へ割り込ませる。
+# 同じ優先度は到着順（_mp3_seq の通し番号）。表に無いキーは _MP3_DEFAULT_PRIORITY。
+MP3_PRIORITY: dict[str, int] = {
+    "high_alert": 0,                    # 警報
+    "eewC": 1,                          # キャンセル報
+    "eew3": 2, "low_alert": 2,          # 予報（震度3以上・初報）
+    "saisyu": 3, "koushin": 3,          # 最終報・更新
+}
+_MP3_DEFAULT_PRIORITY = 4               # 地震情報・強震モニタ系の効果音
+# 再生待ちに同じ音が残っている間は積み増さないキー。更新音が1報ごとに積まれて
+# 約14秒連続で鳴り続けた（同、キュー深さ5まで）ため。
+MP3_COALESCE_KEYS = frozenset({"koushin"})
+_mp3_seq = itertools.count()
+
 try:
     import pygame
     # 【2026-08-04 修正】frequency未指定だとpygame.mixerはデフォルトの
@@ -240,9 +256,11 @@ class AudioMixin:
         logger.info("MP3再生ワーカーを起動します")
         queue_warn_threshold = max(MP3_QUEUE_MAXSIZE * 0.8, 1)
 
+        key = "?"
         while not self.bot.is_closed():
             try:
-                key, path = await self.mp3_queue.get()
+                _prio, _seq, key, path = await self.mp3_queue.get()
+                self._mp3_waiting_dec(key)
                 queue_size = self.mp3_queue.qsize()
 
                 if queue_size >= queue_warn_threshold:
@@ -272,9 +290,21 @@ class AudioMixin:
         except Exception as e:
             logger.error(f"play_mp3: 再生エラー key={key}: {e}")
 
-    async def play_mp3(self, key: str):
+    def _mp3_waiting_dec(self, key: str) -> None:
+        """再生待ちの個数（キー別）を1つ減らす。"""
+        waiting = self.__dict__.get("_mp3_waiting")
+        if waiting and waiting.get(key, 0) > 0:
+            waiting[key] -= 1
+
+    async def play_mp3(self, key: str, priority: int | None = None):
+        """効果音をキューへ積む。priority 省略時は MP3_PRIORITY の表で決める（小さいほど先）。"""
         if not _PYGAME_AVAILABLE:
             logger.warning("play_mp3: pygame.mixer が利用できないため再生をスキップします")
+            return
+
+        waiting = self.__dict__.setdefault("_mp3_waiting", {})
+        if key in MP3_COALESCE_KEYS and waiting.get(key, 0) > 0:
+            logger.debug(f"play_mp3: 再生待ちに同じ音があるため積み増しません key={key}")
             return
 
         filename = self.audio_files.get(key)
@@ -290,7 +320,10 @@ class AudioMixin:
             return
 
         try:
-            self.mp3_queue.put_nowait((key, path))
+            if priority is None:
+                priority = MP3_PRIORITY.get(key, _MP3_DEFAULT_PRIORITY)
+            self.mp3_queue.put_nowait((priority, next(_mp3_seq), key, path))
+            waiting[key] = waiting.get(key, 0) + 1
             logger.info(f"play_mp3: キューに追加 key={key} (深さ: {self.mp3_queue.qsize()}/{MP3_QUEUE_MAXSIZE})")
         except asyncio.QueueFull:
             logger.warning(
