@@ -109,7 +109,10 @@ class Watchdog:
         self._task: asyncio.Task | None = None
         self._silence_alerting = False
         self._unhealthy_logged = False
-        self._last_lag_warn = 0.0
+        # 前回警告した時刻（monotonic）。None は「まだ警告していない」。
+        # 0.0 で初期化すると、OS 起動直後（monotonic が間隔より小さい間）に最初の警告が抑制されるため
+        # None で持つ（2026-12-12修正）。
+        self._last_lag_warn: float | None = None
         self.loop_lag_sec = 0.0
         self.loop_lag_max_sec = 0.0
         self.ticks = 0
@@ -179,7 +182,7 @@ class Watchdog:
             self.loop_lag_max_sec = lag
         if self._lag_warn > 0 and lag >= self._lag_warn:
             now = time.monotonic()
-            if now - self._last_lag_warn >= _LAG_WARN_MIN_INTERVAL_SEC:
+            if self._last_lag_warn is None or now - self._last_lag_warn >= _LAG_WARN_MIN_INTERVAL_SEC:
                 self._last_lag_warn = now
                 logger.warning(
                     f"イベントループが {lag:.1f}秒 遅れました。同期処理（重い描画・ファイル処理など）で"

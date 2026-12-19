@@ -177,6 +177,19 @@ def test_loop_lag_warning(caplog):
     assert w.loop_lag_max_sec == 0.6 and w.snapshot()["loop_lag_sec"] == 0.6
 
 
+def test_loop_lag_warning_fires_right_after_boot(monkeypatch, caplog):
+    """OS 起動直後（monotonic が警告間隔より小さい）でも、最初の遅延警告は抑制されない（2026-12-12追加）。"""
+    import types
+
+    monkeypatch.setattr(wd, "time", types.SimpleNamespace(monotonic=lambda: 5.0))
+    bot, sent = _Bot(_Hub()), []
+    w = _make(bot, sent, lag_warn_sec=0.05)
+    with caplog.at_level(logging.WARNING, logger="QTLBot"):
+        w._record_lag(0.5)
+        w._record_lag(0.6)                            # 2回目は間隔内なので出ない
+    assert sum("イベントループが" in r.message for r in caplog.records) == 1
+
+
 def test_monitoring_error_does_not_stop_the_loop():
     class _BadHub(_Hub):
         def get_stats(self):
