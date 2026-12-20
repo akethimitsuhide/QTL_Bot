@@ -236,6 +236,8 @@
 | `KYOSHIN_HISTORY_WINDOW_SEC` | 25.0 | 観測点ごとに保持する震度履歴の長さ（秒）。BASELINE_WINDOW_END_SEC以上を推奨 |
 | `KYOSHIN_STARTUP_WARMUP_SEC` | `KYOSHIN_BASELINE_WINDOW_END_SEC`と同じ（既定25.0） | 起動から検知（イベント新規生成・確定）を有効化するまでのウォームアップ秒数。0以下で無効化 |
 | `KYOSHIN_NEIGHBOR_TRIGGER_COUNT` | 3 | 上昇トリガー確定に必要な、K近傍のうち同時に上昇トリガーが立っている観測点数 |
+| `KYOSHIN_NEIGHBOR_SCORING` | true | 距離重み付けスコアによる空間検証。従来の判定（K近傍のN点が同時に上昇）に追加して、半径60km以内（最大50点）の観測点を距離で重み付けした「上昇した近隣の加点 − 上昇していない近隣の減点」が閾値以上のときだけ確定する。近接した観測点の相関ノイズによる誤検知を抑える（KyoshinEewViewer の考え方を参考。[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) の 3.5）。検知は減る方向にだけ働く。false で従来の判定のみ |
+| `KYOSHIN_SCORE_THRESHOLD_RATIO` | 0.333333 | スコアの閾値の係数（有効な近隣の重み合計に掛ける）。大きいほど厳しい |
 
 ### 音声設定
 | 変数名 | 既定値 | 説明 |

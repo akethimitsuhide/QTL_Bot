@@ -58,6 +58,7 @@ QTL_Bot が利用する外部データ・外部サービス・ライブラリの
 | Ichihai1415/JMA-GIS-GeoJSON | 予報区等の GeoJSON | 気象庁の予報区等 GIS データを簡素化して GeoJSON にしたもの。リポジトリは **CC-BY-4.0**（`LICENSE.txt`）で、README は詳細・利用条件を気象庁ホームページで確認するよう案内している。元データには気象庁の利用規約（出典の記載・加工の明記など）が及ぶため、両方を満たす必要がある | 確認済み |
 | datasets/geo-countries | 世界の国境 GeoJSON | リポジトリは MIT。データの出典は Natural Earth で、リポジトリの README はパブリックドメインと説明している | 確認済み |
 | ingen084/kyoshin-monitor-observation-points | 強震モニタの観測点情報 | リポジトリは MIT（Copyright 2025 ingen084） | 確認済み |
+| ingen084/KyoshinEewViewerIngen | 揺れ検知の方式（距離重み付けスコアによる空間検証）の考え方の参考 | リポジトリは MIT（Copyright (c) 2019 ingen084）。全文は [3.5](#35-参考にした実装mit-ライセンス) | 確認済み |
 | 国土地理院タイル | （2026-09-26 に使用を廃止） | 現在は使用していない。過去版を使う場合は、出典の記載と加工の明記が必要だった | 参考 |
 
 ### 3.2 防災科研（強震モニタ）について
@@ -98,6 +99,43 @@ Wolfx Project の利用規約（最終更新 2026-11-30。日本語版が正文�
 | **変更・責任**: 正確性・即時性・継続提供を保証せず、サービスを変更・停止することがある。連絡先は contact@wolfx.jp | 通知の取りこぼしに備え、P2P の EEW（code=556）を併用している |
 
 > 最新版の再配信条項には、「取得経路を問わない」「形式を変えても同様」「表示・通知のための処理は対象外」と明記されています。本 Bot は表示・通知が用途なので、運用の変更は不要と考えられますが、**EEW 履歴を第三者に提供する使い方**を足す場合は、事前に Wolfx へ確認してください。
+
+### 3.5 参考にした実装（MIT ライセンス）
+
+揺れ検知の「距離重み付けスコアによる空間検証」（`core/kyoshin_detector.py` の `EventManager._passes_score`・`distance_weight`、`core/kyoshin_stations.py` の `build_score_neighbors`）は、**KyoshinEewViewer**（ingen084 氏）の揺れ検知エンジンの考え方を参考にしています。
+
+| 項目 | 内容 |
+|:--|:--|
+| 参考元 | <https://github.com/ingen084/KyoshinEewViewerIngen>（`src/KyoshinEewViewer.Core/ShakeDetection/`） |
+| 参考にした点 | 近隣の観測点を距離で重み付けする（近すぎる点・遠すぎる点の重みを下げる）、上昇した近隣を加点し上昇していない近隣を減点する、スコアを近隣の重み合計に対する割合で判定する、近隣が疎な観測点は別扱いにする、という考え方と、パラメータ（半径 60km・重みが最大になる距離 14km・閾値の係数 1/3・加点のオフセット −0.8・減点の係数 0.25）の目安 |
+| 実装 | 本リポジトリの Python による独自の実装。従来の判定に**追加の絞り込み**として組み合わせている点が異なる。ソースコードをそのままコピーしたものではない |
+| ライセンス | MIT License（Copyright (c) 2019 ingen084）。次に全文を掲載する |
+
+揺れ検知の基になった方式（強震モニタの画像から揺れを検知する考え方）は、ingen084 氏の記事 <https://qiita.com/ingen084/items/82985e8d3227c97c608d> を参照している（`core/kyoshin_detector.py` の冒頭のコメント）。
+
+```text
+MIT License
+
+Copyright (c) 2019 ingen084
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ---
 
