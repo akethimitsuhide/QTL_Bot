@@ -155,7 +155,6 @@ class Station:
     _rose_this_tick: bool = False   # このtickで上昇トリガーが立ったか（基準値との差分のみで判定。
                                      # 震度の絶対値による無条件の救済は行わない＝自己終息する）
     _flat_and_high: bool = False    # ブラックリスト判定の仮フラグ
-    _last_diff: float = 0.0         # 直近の ingest で計算した、基準値との差分（診断ログ用。判定には使わない）
 
     def push(self, now: float, shindo: float, window_sec: float) -> None:
         self.history.append((now, shindo))
@@ -295,11 +294,9 @@ class EventManager:
 
             # 「上昇トリガー」は基準値との差分のみで判定する。
             station._rose_this_tick = diff >= self.config.rise_threshold
-            station._last_diff = diff
         else:
             station._flat_and_high = False
             station._rose_this_tick = False
-            station._last_diff = 0.0
 
     # ===============================
     # tick: イベントの生成・更新・マージ・終了判定
@@ -393,15 +390,6 @@ class EventManager:
                 self.events[ev.event_id] = ev
                 st.event_id = ev.event_id
                 changes.append(_Change("created", ev.event_id, ev))
-                # 【2026-12-20 追加】誤検知の事後調査用。何が起点で、近隣の何点が上昇していたかを残す。
-                # 震度の値そのものは出さない（上昇幅と点数だけ。フェーズは定性的な名称）。
-                risen_neighbors = [n for n in st.neighbors if n in risen_ids]
-                logger.info(
-                    f"KyoshinDetector: 揺れ検知イベントを生成しました id={ev.event_id[:8]} 起点={sid} "
-                    f"上昇幅={st._last_diff:.2f} 近隣の上昇={len(risen_neighbors)}/{len(st.neighbors)}"
-                    f"（{', '.join(f'{n}:{self.stations[n]._last_diff:.2f}' for n in risen_neighbors)}） "
-                    f"フェーズ={ev.phase}"
-                )
             else:
                 # 既存イベントに割当（複数隣接していれば最古のイベントへマージ）
                 target_event_id = min(
@@ -429,10 +417,6 @@ class EventManager:
                         st.event_id = None
                 del self.events[eid]
                 changes.append(_Change("ended", eid, ev))
-                logger.info(
-                    f"KyoshinDetector: 揺れ検知イベントを終了しました id={eid[:8]} "
-                    f"継続={now - ev.created_at:.0f}秒 観測点={len(ev.member_station_ids)}点 フェーズ={ev.phase}"
-                )
 
         return changes
 
