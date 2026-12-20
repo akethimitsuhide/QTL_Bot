@@ -674,6 +674,17 @@ KYOSHIN_HISTORY_WINDOW_SEC = float(os.getenv("KYOSHIN_HISTORY_WINDOW_SEC", "25.0
 # 判断した。
 KYOSHIN_NEIGHBOR_TRIGGER_COUNT = _env_int("KYOSHIN_NEIGHBOR_TRIGGER_COUNT", 3)
 
+# 【2026-12-20 追加】距離重み付けスコアによる空間検証（KyoshinEewViewer の検知エンジンの考え方を参考に）。
+# 従来の「近隣K点のうちN点が同時に上昇」に加えて、半径60km以内の近隣を距離で重み付けし、
+# 上昇した近隣を加点・上昇していない近隣を減点したスコアが閾値以上のときだけ確定する。
+# 近すぎる観測点（画像上で数ピクセルしか離れておらず、色ノイズが相関する）は重みを下げ、
+# 遠くの観測点が無反応なら減点するため、単一のノイズ源が近隣を同時に上昇させる誤検知を抑える。
+# 従来の判定に対する追加の絞り込みなので、検知は減る方向にだけ働く（小さな地震の検知漏れが
+# 増える可能性がある）。false にすると従来の判定のみに戻る。core/kyoshin_detector.py 参照。
+KYOSHIN_NEIGHBOR_SCORING = _env_bool("KYOSHIN_NEIGHBOR_SCORING", True)
+# スコアの閾値の係数（有効な近隣の重み合計に掛ける）。大きいほど厳しく（誤検知が減り、検知漏れが増える）。
+KYOSHIN_SCORE_THRESHOLD_RATIO = max(0.0, _env_float("KYOSHIN_SCORE_THRESHOLD_RATIO", 0.333333))
+
 # イベントの生死を決めるたった1つの値。イベントに属するいずれかの
 # 観測点で最後に「本物の上昇トリガー」が立ってから、この秒数が
 # 経過したら、震度の絶対値に関わらずイベントを終了する。

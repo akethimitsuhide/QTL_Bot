@@ -104,6 +104,7 @@ from core.config import (
     KYOSHIN_NOTIFY_ON_DETECT,
     KYOSHIN_ACTIVE_SHINDO_FLOOR,
     KYOSHIN_RISE_THRESHOLD, KYOSHIN_NEIGHBOR_TRIGGER_COUNT,
+    KYOSHIN_NEIGHBOR_SCORING, KYOSHIN_SCORE_THRESHOLD_RATIO,
     KYOSHIN_BASELINE_WINDOW_START_SEC, KYOSHIN_BASELINE_WINDOW_END_SEC,
     KYOSHIN_HISTORY_WINDOW_SEC, KYOSHIN_EVENT_TIMEOUT_SEC,
     KYOSHIN_STARTUP_WARMUP_SEC,
@@ -122,7 +123,7 @@ from core.kyoshin_detector import DetectorConfig, SeismicEvent
 from core.maintenance import MaintenanceState, format_jst, parse_duration
 from core.kyoshin_image_monitor import KyoshinImageMonitor
 from core.kyoshin_stations import (
-    StationStore, KyoshinStationMeta, build_k_nearest_neighbors,
+    StationStore, KyoshinStationMeta, build_k_nearest_neighbors, build_score_neighbors,
     make_shindo_decoder, make_patch_shindo_sampler,
 )
 from core.kyoshin_shared import (
@@ -285,6 +286,8 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
             config=DetectorConfig(
                 rise_threshold=KYOSHIN_RISE_THRESHOLD,
                 neighbor_trigger_count=KYOSHIN_NEIGHBOR_TRIGGER_COUNT,
+                score_enabled=KYOSHIN_NEIGHBOR_SCORING,
+                score_threshold_ratio=KYOSHIN_SCORE_THRESHOLD_RATIO,
                 baseline_window_start_sec=KYOSHIN_BASELINE_WINDOW_START_SEC,
                 baseline_window_end_sec=KYOSHIN_BASELINE_WINDOW_END_SEC,
                 history_window_sec=KYOSHIN_HISTORY_WINDOW_SEC,
@@ -514,6 +517,17 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
         neighbor_map = await loop.run_in_executor(
             None, build_k_nearest_neighbors, stations, KYOSHIN_NEIGHBOR_K
         )
+        # 距離重み付けスコア用の近隣（半径60km以内・最大50点）。観測点の一覧が前回と同じなら
+        # 再計算しない（毎時の再取得で、CPUバウンドな計算を繰り返さないため）。
+        score_map: dict = {}
+        if KYOSHIN_NEIGHBOR_SCORING:
+            signature = tuple(sorted((st.code, st.latitude, st.longitude) for st in stations))
+            if signature == getattr(self, "_score_neighbors_signature", None):
+                score_map = self._score_neighbors_cache
+            else:
+                score_map = await loop.run_in_executor(None, build_score_neighbors, stations)
+                self._score_neighbors_signature = signature
+                self._score_neighbors_cache = score_map
 
         new_count = 0
         for st in stations:
@@ -523,13 +537,15 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
             existing = self.monitor.event_manager.stations.get(st.code)
             if existing is None:
                 self.monitor.event_manager.register_station(
-                    st.code, neighbors=neighbors, is_island=st.is_island
+                    st.code, neighbors=neighbors, is_island=st.is_island,
+                    score_neighbors=score_map.get(st.code),
                 )
                 new_count += 1
             else:
                 # 進行中の検知状態（history/event_id/blacklisted等）を
                 # 保持したまま、近隣リストのみ更新する
                 existing.neighbors = neighbors
+                existing.score_neighbors = score_map.get(st.code, [])
 
         self._stations_initialized = True
         logger.info(

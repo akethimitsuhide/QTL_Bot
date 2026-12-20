@@ -60,6 +60,8 @@ from typing import Optional
 
 import aiohttp
 
+from core.kyoshin_detector import distance_weight
+
 logger = logging.getLogger("QTLBot")
 
 
@@ -290,6 +292,52 @@ def build_k_nearest_neighbors(
         dists.sort(key=lambda x: x[0])
         result[st.code] = [code for _, code in dists[:k]]
 
+    return result
+
+
+def build_score_neighbors(
+    stations: list[KyoshinStationMeta],
+    max_km: float = 60.0,
+    peak_km: float = 14.0,
+    max_count: int = 50,
+    cell_deg: float = 0.5,
+) -> dict[str, list[tuple[str, float]]]:
+    """
+    各観測点について、距離重み付けスコア（core.kyoshin_detector.EventManager._passes_score）用の
+    近隣 [(観測点コード, 重み), ...] を、近い順に最大 max_count 件返す（2026-12-20 追加）。
+
+    max_km 以内の観測点だけを対象にし、重みが 0 の点（max_km 以上）は含めない。
+    build_k_nearest_neighbors と同様に、緯度経度を cell_deg 度四方のバケットに分けて、
+    周囲のバケットだけを候補にする（経度方向は緯度に応じて探索範囲を広げる）。
+    """
+    buckets: dict[tuple[int, int], list[KyoshinStationMeta]] = defaultdict(list)
+    for st in stations:
+        buckets[(int(st.latitude // cell_deg), int(st.longitude // cell_deg))].append(st)
+
+    lat_ring = max(1, math.ceil(max_km / (111.0 * cell_deg)))
+    result: dict[str, list[tuple[str, float]]] = {}
+    for st in stations:
+        cy = int(st.latitude // cell_deg)
+        cx = int(st.longitude // cell_deg)
+        lon_scale = max(0.2, math.cos(math.radians(st.latitude)))
+        lon_ring = max(1, math.ceil(max_km / (111.0 * cell_deg * lon_scale)))
+
+        near: list[tuple[float, str]] = []
+        for dy in range(-lat_ring, lat_ring + 1):
+            for dx in range(-lon_ring, lon_ring + 1):
+                for other in buckets.get((cy + dy, cx + dx), ()):
+                    if other.code == st.code:
+                        continue
+                    d = haversine_km(st.latitude, st.longitude, other.latitude, other.longitude)
+                    if d < max_km:
+                        near.append((d, other.code))
+        near.sort(key=lambda x: x[0])
+        items = []
+        for d, code in near[:max_count]:
+            w = distance_weight(d, peak_km, max_km)
+            if w > 0:
+                items.append((code, w))
+        result[st.code] = items
     return result
 
 

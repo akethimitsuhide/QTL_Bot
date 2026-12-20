@@ -54,6 +54,20 @@ C. 状態管理: 揺れを検知した観測点群を SeismicEvent としてま�
 参考: https://qiita.com/ingen084/items/82985e8d3227c97c608d
       （強震モニタの画像から揺れていることを検知する／ingen084氏）
 
+【2026-12-20 追加: 距離重み付けスコアによる空間検証（任意。score_enabled）】
+KyoshinEewViewer（ingen084氏、MIT）の ShakeDetectionEngine の考え方を参考に、従来の「近隣K点のうち
+N点が同時に上昇」に加えて、次の条件も満たしたときだけ上昇を「本物」とみなす（従来の判定に対して
+追加で絞り込む。検知は減る方向にだけ働く）。
+  - 近隣（半径 score_max_distance_km 以内、最大 score_max_neighbors 点）を距離で重み付けする。
+    近すぎる点（score_peak_distance_km 未満）は、色ノイズが相関しやすく生活振動の影響も受けるため
+    重みを下げ、遠すぎる点は相関が下がるため重みを下げる。
+  - 上昇している近隣は「重み×(上昇幅 − score_intensity_offset)」を加点し、上昇していない近隣は
+    「重み×score_no_change_penalty」を減点する。
+  - スコアが「有効な近隣の重み合計 × score_threshold_ratio」以上のときだけ確定する。
+  参考元: https://github.com/ingen084/KyoshinEewViewerIngen
+          src/KyoshinEewViewer.Core/ShakeDetection/（MIT, Copyright (c) 2019 ingen084。
+          全文は THIRD_PARTY_NOTICES.md の 3.5）
+
 【このモジュールが discord.py / aiohttp に依存しない理由】
 純粋な状態機械（ステートマシン）として実装し、単体テストしやすくする
 ため。実際の画像デコード（ピクセル色→リアルタイム震度）は含まない。
@@ -111,6 +125,21 @@ class DetectorConfig:
     # 0以下を指定するとウォームアップを無効化する（従来通りの挙動）。
     startup_warmup_sec: float = 0.0
 
+    # 【2026-12-20 追加】距離重み付けスコアによる空間検証（上記 docstring 参照）。
+    # score_enabled が False、または観測点に score_neighbors が登録されていない場合は、
+    # 従来の判定（近隣K点のうちN点が同時に上昇）だけを行う。
+    score_enabled: bool = False
+    score_max_distance_km: float = 60.0       # 近隣として見る最大距離（km）
+    score_peak_distance_km: float = 14.0      # 重みが最大（1.0）になる距離（km）
+    score_max_neighbors: int = 50             # 近隣の最大点数
+    score_threshold_ratio: float = 0.333333   # 閾値 = 有効な近隣の重み合計 × この値
+    score_intensity_offset: float = -0.8      # 上昇した近隣の加点 = 重み × (上昇幅 - この値)
+    score_no_change_penalty: float = 0.25     # 上昇していない近隣の減点 = 重み × この値
+    # 近隣が「上昇した」とみなす上昇幅。None なら rise_threshold と同じ。
+    score_min_diff: float | None = None
+    # 有効な近隣の重み合計がこの値未満なら、近隣が疎（離島など）として、従来の判定だけにする。
+    score_isolated_weight: float = 1.0
+
     # ブラックリスト（機器異常疑いの観測点を検知対象から除外する）関連。
     blacklist_shindo_threshold: float = 3.0         # 震度3以上
     blacklist_shindo_threshold_island: float = 4.5  # 離島は震度5弱以上
@@ -130,6 +159,19 @@ class DetectorConfig:
         "Strong":     4.5,  # 実震度4.5以上5.5未満
         "Stronger":   5.5,  # 実震度5.5以上
     })
+
+
+def distance_weight(distance_km: float, peak_km: float, max_km: float) -> float:
+    """距離に基づく近隣の重み（0.0〜1.0）。
+
+    0km で 0、peak_km で 1.0（最大）、max_km 以上で 0。近すぎる点（色ノイズが相関しやすい・
+    生活振動の影響を受ける）と、遠すぎる点（相関が下がる）の重みを下げる。
+    """
+    if distance_km <= 0 or distance_km >= max_km or max_km <= peak_km:
+        return 0.0
+    if distance_km <= peak_km:
+        return distance_km / peak_km
+    return (max_km - distance_km) / (max_km - peak_km)
 
 
 def _phase_from_shindo(shindo: float, config: DetectorConfig) -> str:
@@ -155,6 +197,9 @@ class Station:
     _rose_this_tick: bool = False   # このtickで上昇トリガーが立ったか（基準値との差分のみで判定。
                                      # 震度の絶対値による無条件の救済は行わない＝自己終息する）
     _flat_and_high: bool = False    # ブラックリスト判定の仮フラグ
+    _last_diff: float = 0.0         # 直近の ingest で計算した、基準値との差分（スコア計算用）
+    # 距離重み付けスコア用の近隣 [(観測点コード, 重み), ...]。空なら従来の判定のみ。
+    score_neighbors: list = field(default_factory=list)
 
     def push(self, now: float, shindo: float, window_sec: float) -> None:
         self.history.append((now, shindo))
@@ -242,11 +287,13 @@ class EventManager:
         station_id: str,
         neighbors: list[str] | None = None,
         is_island: bool = False,
+        score_neighbors: list[tuple[str, float]] | None = None,
     ) -> None:
         self.stations[station_id] = Station(
             station_id=station_id,
             neighbors=neighbors or [],
             is_island=is_island,
+            score_neighbors=score_neighbors or [],
         )
 
     # ===============================
@@ -294,9 +341,11 @@ class EventManager:
 
             # 「上昇トリガー」は基準値との差分のみで判定する。
             station._rose_this_tick = diff >= self.config.rise_threshold
+            station._last_diff = diff
         else:
             station._flat_and_high = False
             station._rose_this_tick = False
+            station._last_diff = 0.0
 
     # ===============================
     # tick: イベントの生成・更新・マージ・終了判定
@@ -364,7 +413,10 @@ class EventManager:
                 if st.blacklisted:
                     continue
                 neighbor_rise_count = sum(1 for n in st.neighbors if n in risen_ids)
-                if neighbor_rise_count >= self.config.neighbor_trigger_count:
+                if (
+                    neighbor_rise_count >= self.config.neighbor_trigger_count
+                    and self._passes_score(st)
+                ):
                     confirmed_ids.append(sid)
 
         # ── イベント割当 / 新規作成 / マージ ──
@@ -419,6 +471,32 @@ class EventManager:
                 changes.append(_Change("ended", eid, ev))
 
         return changes
+
+    def _passes_score(self, st: Station) -> bool:
+        """距離重み付けスコアによる空間検証。通れば True。
+
+        従来の判定（近隣K点のうちN点が同時に上昇）を満たした観測点に対する追加の絞り込み。
+        無効のとき・近隣情報が無いとき・近隣が疎なとき（離島など）は、常に True（従来どおり）。
+        """
+        cfg = self.config
+        if not cfg.score_enabled or not st.score_neighbors:
+            return True
+        min_diff = cfg.score_min_diff if cfg.score_min_diff is not None else cfg.rise_threshold
+        total_weight = 0.0
+        score = 0.0
+        penalty = 0.0
+        for code, weight in st.score_neighbors:
+            ns = self.stations.get(code)
+            if ns is None or ns.blacklisted or not ns.history or weight <= 0:
+                continue
+            total_weight += weight
+            if ns._last_diff >= min_diff:
+                score += weight * (ns._last_diff - cfg.score_intensity_offset)
+            else:
+                penalty += weight * cfg.score_no_change_penalty
+        if total_weight < cfg.score_isolated_weight:
+            return True
+        return (score - penalty) >= total_weight * cfg.score_threshold_ratio
 
     def _merge_events(self, keep_id: str, drop_id: str, now: float, changes: list["_Change"]) -> None:
         """drop_id のイベントを keep_id へマージする（keep_id が古い方である前提）。"""
