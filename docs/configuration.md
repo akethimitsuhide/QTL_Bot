@@ -238,6 +238,10 @@
 | `KYOSHIN_NEIGHBOR_TRIGGER_COUNT` | 3 | 上昇トリガー確定に必要な、K近傍のうち同時に上昇トリガーが立っている観測点数 |
 | `KYOSHIN_NEIGHBOR_SCORING` | true | 距離重み付けスコアによる空間検証。従来の判定（K近傍のN点が同時に上昇）に追加して、半径60km以内（最大50点）の観測点を距離で重み付けした「上昇した近隣の加点 − 上昇していない近隣の減点」が閾値以上のときだけ確定する。近接した観測点の相関ノイズによる誤検知を抑える（KyoshinEewViewer の考え方を参考。[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) の 3.5）。検知は減る方向にだけ働く。false で従来の判定のみ |
 | `KYOSHIN_SCORE_THRESHOLD_RATIO` | 0.333333 | スコアの閾値の係数（有効な近隣の重み合計に掛ける）。大きいほど厳しい |
+| `KYOSHIN_DETECT_ALGORITHM` | kevi | 揺れ検知のアルゴリズム。`kevi`＝KyoshinEewViewer（ingen084氏）の記事・ソース（2022年12月時点）に沿った方式（直近約10秒の上昇幅・半径50km以内の近い順に最大12点の近隣・観測点ごとの期限・250km以内のイベントの統合）、`legacy`＝従来の判定。`kevi` のとき、`KYOSHIN_RISE_THRESHOLD`・`KYOSHIN_NEIGHBOR_K`・`KYOSHIN_NEIGHBOR_TRIGGER_COUNT`・`KYOSHIN_NEIGHBOR_SCORING`・`KYOSHIN_SCORE_THRESHOLD_RATIO`・`KYOSHIN_BASELINE_WINDOW_*`・`KYOSHIN_EVENT_TIMEOUT_SEC` は使わない。通知の条件（`KYOSHIN_MIN_NOTIFY_PHASE`・`KYOSHIN_MIN_STATIONS_*`）は共通。[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) の 3.5 |
+| `KYOSHIN_KEVI_TRIGGER_DIFF` | 1.1 | `kevi` で、自観測点が揺れの候補になる上昇幅（直近約10秒の最新値 − 最古値）。大きいほど厳しい |
+| `KYOSHIN_KEVI_NEIGHBOR_DIFF` | 0.5 | `kevi` で、近隣が「上昇した」とみなす上昇幅。大きいほど厳しい |
+| `KYOSHIN_KEVI_NEIGHBOR_MIN_COUNT` | 4 | `kevi` で、上昇した近隣として最低限必要な点数（有効な近隣の 1/3 がこれより多ければそちらを使う。東京都・神奈川県は 1/1.5）。大きいほど厳しい |
 
 ### 音声設定
 | 変数名 | 既定値 | 説明 |

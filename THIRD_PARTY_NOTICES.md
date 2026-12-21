@@ -58,7 +58,7 @@ QTL_Bot が利用する外部データ・外部サービス・ライブラリの
 | Ichihai1415/JMA-GIS-GeoJSON | 予報区等の GeoJSON | 気象庁の予報区等 GIS データを簡素化して GeoJSON にしたもの。リポジトリは **CC-BY-4.0**（`LICENSE.txt`）で、README は詳細・利用条件を気象庁ホームページで確認するよう案内している。元データには気象庁の利用規約（出典の記載・加工の明記など）が及ぶため、両方を満たす必要がある | 確認済み |
 | datasets/geo-countries | 世界の国境 GeoJSON | リポジトリは MIT。データの出典は Natural Earth で、リポジトリの README はパブリックドメインと説明している | 確認済み |
 | ingen084/kyoshin-monitor-observation-points | 強震モニタの観測点情報 | リポジトリは MIT（Copyright 2025 ingen084） | 確認済み |
-| ingen084/KyoshinEewViewerIngen | 揺れ検知の方式（距離重み付けスコアによる空間検証）の考え方の参考 | リポジトリは MIT（Copyright (c) 2019 ingen084）。全文は [3.5](#35-参考にした実装mit-ライセンス) | 確認済み |
+| ingen084/KyoshinEewViewerIngen | 揺れ検知の方式（記事・ソースに沿った判定、距離重み付けスコア）の参考 | リポジトリは MIT（Copyright (c) 2019 ingen084）。全文は [3.5](#35-参考にした実装mit-ライセンス) | 確認済み |
 | 国土地理院タイル | （2026-09-26 に使用を廃止） | 現在は使用していない。過去版を使う場合は、出典の記載と加工の明記が必要だった | 参考 |
 
 ### 3.2 防災科研（強震モニタ）について
@@ -102,16 +102,16 @@ Wolfx Project の利用規約（最終更新 2026-11-30。日本語版が正文�
 
 ### 3.5 参考にした実装（MIT ライセンス）
 
-揺れ検知の「距離重み付けスコアによる空間検証」（`core/kyoshin_detector.py` の `EventManager._passes_score`・`distance_weight`、`core/kyoshin_stations.py` の `build_score_neighbors`）は、**KyoshinEewViewer**（ingen084 氏）の揺れ検知エンジンの考え方を参考にしています。
+揺れ検知（`core/kyoshin_detector.py`・`core/kyoshin_stations.py`）は、**KyoshinEewViewer**（ingen084 氏）の記事とソースコードを参考にしています。
 
 | 項目 | 内容 |
 |:--|:--|
-| 参考元 | <https://github.com/ingen084/KyoshinEewViewerIngen>（`src/KyoshinEewViewer.Core/ShakeDetection/`） |
-| 参考にした点 | 近隣の観測点を距離で重み付けする（近すぎる点・遠すぎる点の重みを下げる）、上昇した近隣を加点し上昇していない近隣を減点する、スコアを近隣の重み合計に対する割合で判定する、近隣が疎な観測点は別扱いにする、という考え方と、パラメータ（半径 60km・重みが最大になる距離 14km・閾値の係数 1/3・加点のオフセット −0.8・減点の係数 0.25）の目安 |
-| 実装 | 本リポジトリの Python による独自の実装。従来の判定に**追加の絞り込み**として組み合わせている点が異なる。ソースコードをそのままコピーしたものではない |
+| 記事 | 「強震モニタの画像から揺れていることを検知する」<https://qiita.com/ingen084/items/82985e8d3227c97c608d>（`core/kyoshin_detector.py` の冒頭のコメントにも記載） |
+| 参考元のソース | <https://github.com/ingen084/KyoshinEewViewerIngen>（MIT）。記事の時点（2022年12月）の `KyoshinMonitorWatchService.cs`・`RealtimeObservationPoint.cs`・`KyoshinEvent.cs`、および後の `src/KyoshinEewViewer.Core/ShakeDetection/` |
+| `algorithm=kevi`（既定）で参考にした点 | 直近約10秒の上昇幅で判定する、半径50km以内の近い順に最大12点（東京都・神奈川県は15点）の近隣のうち一定数が上昇していれば揺れとする（有効な近隣の1/3、最低4点）、近隣が無い観測点は大きな上昇のときだけ単独判定する、観測点ごとの期限（検知時の震度で10〜90秒）で終了を管理する、近くのイベントを統合する、異常値の観測点を一時除外して条件を外れたら戻す、という方式と、その定数（1.1・0.5・250km など）の目安 |
+| `algorithm=legacy` の距離重み付けスコアで参考にした点 | 後の `ShakeDetection/` にある、近隣を距離で重み付けする（近すぎる点・遠すぎる点の重みを下げる）、上昇した近隣を加点し上昇していない近隣を減点する、という考え方とパラメータ（半径 60km・重みが最大になる距離 14km・閾値の係数 1/3・加点のオフセット −0.8・減点の係数 0.25）の目安 |
+| 実装 | 本リポジトリの Python による独自の実装。ソースコードをそのままコピーしたものではない。Bot の都合（画像の欠測、通知の条件、既存のイベントの扱い）に合わせた点が異なる |
 | ライセンス | MIT License（Copyright (c) 2019 ingen084）。次に全文を掲載する |
-
-揺れ検知の基になった方式（強震モニタの画像から揺れを検知する考え方）は、ingen084 氏の記事 <https://qiita.com/ingen084/items/82985e8d3227c97c608d> を参照している（`core/kyoshin_detector.py` の冒頭のコメント）。
 
 ```text
 MIT License
