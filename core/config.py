@@ -685,6 +685,22 @@ KYOSHIN_NEIGHBOR_SCORING = _env_bool("KYOSHIN_NEIGHBOR_SCORING", True)
 # スコアの閾値の係数（有効な近隣の重み合計に掛ける）。大きいほど厳しく（誤検知が減り、検知漏れが増える）。
 KYOSHIN_SCORE_THRESHOLD_RATIO = max(0.0, _env_float("KYOSHIN_SCORE_THRESHOLD_RATIO", 0.333333))
 
+# 【2026-12-20 追加】揺れ検知のアルゴリズム。"kevi"（既定）は、KyoshinEewViewer（ingen084氏）の記事・
+# ソース（2022年12月時点）に沿った方式: 直近約10秒の上昇幅を見て、半径50km以内の近い順に最大12点の
+# 近隣のうち一定数が上昇していれば揺れと判定し、検知時の震度に応じた期限で終了を管理する。
+# "legacy" は従来の判定（基準値との差分・K近傍・距離重み付けスコア）で、KYOSHIN_RISE_THRESHOLD・
+# KYOSHIN_NEIGHBOR_K・KYOSHIN_NEIGHBOR_TRIGGER_COUNT・KYOSHIN_NEIGHBOR_SCORING・
+# KYOSHIN_EVENT_TIMEOUT_SEC などは legacy のときだけ使う。core/kyoshin_detector.py の docstring 参照。
+KYOSHIN_DETECT_ALGORITHM = os.getenv("KYOSHIN_DETECT_ALGORITHM", "kevi").strip().lower()
+if KYOSHIN_DETECT_ALGORITHM not in ("kevi", "legacy"):
+    KYOSHIN_DETECT_ALGORITHM = "kevi"
+# kevi: 自観測点が揺れの候補になる上昇幅（直近約10秒の最新値 − 最古値）。大きいほど厳しい。
+KYOSHIN_KEVI_TRIGGER_DIFF = max(0.0, _env_float("KYOSHIN_KEVI_TRIGGER_DIFF", 1.1))
+# kevi: 近隣が「上昇した」とみなす上昇幅。大きいほど厳しい。
+KYOSHIN_KEVI_NEIGHBOR_DIFF = max(0.0, _env_float("KYOSHIN_KEVI_NEIGHBOR_DIFF", 0.5))
+# kevi: 上昇した近隣として最低限必要な点数（有効な近隣の 1/3 が、これより多ければそちらを使う）。
+KYOSHIN_KEVI_NEIGHBOR_MIN_COUNT = max(1, _env_int("KYOSHIN_KEVI_NEIGHBOR_MIN_COUNT", 4))
+
 # イベントの生死を決めるたった1つの値。イベントに属するいずれかの
 # 観測点で最後に「本物の上昇トリガー」が立ってから、この秒数が
 # 経過したら、震度の絶対値に関わらずイベントを終了する。

@@ -295,27 +295,22 @@ def build_k_nearest_neighbors(
     return result
 
 
-def build_score_neighbors(
+def _neighbors_within_radius(
     stations: list[KyoshinStationMeta],
-    max_km: float = 60.0,
-    peak_km: float = 14.0,
-    max_count: int = 50,
+    max_km: float,
     cell_deg: float = 0.5,
-) -> dict[str, list[tuple[str, float]]]:
+) -> dict[str, list[tuple[float, str]]]:
     """
-    各観測点について、距離重み付けスコア（core.kyoshin_detector.EventManager._passes_score）用の
-    近隣 [(観測点コード, 重み), ...] を、近い順に最大 max_count 件返す（2026-12-20 追加）。
-
-    max_km 以内の観測点だけを対象にし、重みが 0 の点（max_km 以上）は含めない。
-    build_k_nearest_neighbors と同様に、緯度経度を cell_deg 度四方のバケットに分けて、
-    周囲のバケットだけを候補にする（経度方向は緯度に応じて探索範囲を広げる）。
+    各観測点について、max_km 未満の観測点を [(距離km, 観測点コード), ...] の近い順で返す。
+    緯度経度を cell_deg 度四方のバケットに分けて、周囲のバケットだけを候補にする
+    （経度方向は緯度に応じて探索範囲を広げる）。
     """
     buckets: dict[tuple[int, int], list[KyoshinStationMeta]] = defaultdict(list)
     for st in stations:
         buckets[(int(st.latitude // cell_deg), int(st.longitude // cell_deg))].append(st)
 
     lat_ring = max(1, math.ceil(max_km / (111.0 * cell_deg)))
-    result: dict[str, list[tuple[str, float]]] = {}
+    result: dict[str, list[tuple[float, str]]] = {}
     for st in stations:
         cy = int(st.latitude // cell_deg)
         cx = int(st.longitude // cell_deg)
@@ -332,12 +327,55 @@ def build_score_neighbors(
                     if d < max_km:
                         near.append((d, other.code))
         near.sort(key=lambda x: x[0])
+        result[st.code] = near
+    return result
+
+
+def build_score_neighbors(
+    stations: list[KyoshinStationMeta],
+    max_km: float = 60.0,
+    peak_km: float = 14.0,
+    max_count: int = 50,
+    cell_deg: float = 0.5,
+) -> dict[str, list[tuple[str, float]]]:
+    """
+    各観測点について、距離重み付けスコア（core.kyoshin_detector.EventManager._passes_score）用の
+    近隣 [(観測点コード, 重み), ...] を、近い順に最大 max_count 件返す（2026-12-20 追加）。
+    max_km 以内の観測点だけを対象にし、重みが 0 の点（max_km 以上）は含めない。
+    """
+    result: dict[str, list[tuple[str, float]]] = {}
+    for code, near in _neighbors_within_radius(stations, max_km, cell_deg).items():
         items = []
-        for d, code in near[:max_count]:
+        for d, other in near[:max_count]:
             w = distance_weight(d, peak_km, max_km)
             if w > 0:
-                items.append((code, w))
-        result[st.code] = items
+                items.append((other, w))
+        result[code] = items
+    return result
+
+
+DENSE_REGIONS = ("東京都", "神奈川県")
+
+
+def build_near_points(
+    stations: list[KyoshinStationMeta],
+    max_km: float = 50.0,
+    max_count: int = 12,
+    dense_max_count: int = 15,
+    dense_regions: tuple[str, ...] = DENSE_REGIONS,
+    cell_deg: float = 0.5,
+) -> dict[str, list[str]]:
+    """
+    各観測点について、algorithm="kevi" の検知（core.kyoshin_detector）で使う近隣の観測点コードを、
+    「半径 max_km 未満の近い順に最大 max_count 点」で返す（2026-12-20 追加）。
+    生活振動が多い dense_regions（東京都・神奈川県）の観測点は dense_max_count 点まで。
+    KyoshinEewViewer（2022年12月時点）の「50km以内の近い順の最大12観測点（東京・神奈川は15）」と同じ。
+    """
+    region_of = {st.code: st.region for st in stations}
+    result: dict[str, list[str]] = {}
+    for code, near in _neighbors_within_radius(stations, max_km, cell_deg).items():
+        limit = dense_max_count if region_of.get(code) in dense_regions else max_count
+        result[code] = [other for _d, other in near[:limit]]
     return result
 
 

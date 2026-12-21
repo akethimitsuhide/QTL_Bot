@@ -68,6 +68,24 @@ N点が同時に上昇」に加えて、次の条件も満たしたときだけ�
           src/KyoshinEewViewer.Core/ShakeDetection/（MIT, Copyright (c) 2019 ingen084。
           全文は THIRD_PARTY_NOTICES.md の 3.5）
 
+【2026-12-20 追加: algorithm="kevi"（KyoshinEewViewer の検知アルゴリズム）】
+ingen084氏の記事「強震モニタの画像から揺れていることを検知する」（上記 Qiita）が解説している、
+KyoshinEewViewer の揺れ検知（2022年12月時点の KyoshinMonitorWatchService.cs・RealtimeObservationPoint.cs・
+KyoshinEvent.cs。MIT, Copyright (c) 2019 ingen084。全文は THIRD_PARTY_NOTICES.md の 3.5）の考え方に
+沿った実装。algorithm="legacy"（従来の判定）と切り替えられる。記事とソースから読み取れる要点:
+  1. 観測点ごとに直近約10秒（KyoshinEewViewer は10サンプル）の「最新値 − 最古値」を上昇幅（diff）とする。
+  2. 自観測点の diff が kevi_trigger_diff（1.1）以上なら、近隣の観測点を確認する。
+  3. 近隣は、半径50km以内の近い順に最大12点（東京都・神奈川県は生活振動が多いので15点）。
+     近隣の diff が kevi_neighbor_diff（0.5）以上の点数が、
+       min(有効な近隣数, max(有効な近隣数 / 3, 4))（東京都・神奈川県は / 1.5）
+     以上なら「揺れている」と判定する。近隣が無い（離島など）観測点は diff が 2.0 以上で単独判定。
+  4. 揺れている観測点は「イベント」にまとめる。近隣のイベントが複数あれば、最も古いイベントへ統合する。
+     さらに、イベントどうしが250km以内にあれば統合する。
+  5. 終了は観測点ごとの期限で管理する。揺れを検知するたびに「検知時の震度に応じた秒数」
+     （震度の目安で 10/15/30/60/90 秒）だけ期限を延長する。上昇が止まって期限が切れた観測点は
+     イベントから外れ、観測点が0件になったらイベントが終了する。
+  6. 異常値（常に高い値を出し続ける観測点）は、直近の変化が小さく、周囲より3以上高い状態が続くとき
+     一時的に検知の対象から外し、条件を外れたら戻す。
 【このモジュールが discord.py / aiohttp に依存しない理由】
 純粋な状態機械（ステートマシン）として実装し、単体テストしやすくする
 ため。実際の画像デコード（ピクセル色→リアルタイム震度）は含まない。
@@ -80,6 +98,7 @@ N点が同時に上昇」に加えて、次の条件も満たしたときだけ�
 """
 from __future__ import annotations
 
+import math
 import uuid
 import logging
 from collections import deque
@@ -140,6 +159,28 @@ class DetectorConfig:
     # 有効な近隣の重み合計がこの値未満なら、近隣が疎（離島など）として、従来の判定だけにする。
     score_isolated_weight: float = 1.0
 
+    # 【2026-12-20 追加】アルゴリズムの選択。"kevi" は KyoshinEewViewer の方式（上記 docstring）。
+    # "legacy" は従来の判定（基準値との差分・K近傍・距離重み付けスコア）。
+    algorithm: str = "legacy"
+    kevi_diff_window_sec: float = 9.5          # diff の対象期間（KyoshinEewViewer は10サンプル＝約9秒）
+    kevi_history_count: int = 10               # 異常値判定の平均を割る件数（履歴が足りない間は平均が小さくなる）
+    kevi_stale_sec: float = 3.0                # 最新値がこの秒数より古ければ「欠測」とみなす
+    kevi_trigger_diff: float = 1.1             # 自観測点が揺れの候補になる diff
+    kevi_neighbor_diff: float = 0.5            # 近隣が「上昇した」とみなす diff
+    kevi_neighbor_min_count: int = 4           # 必要な近隣の最小点数
+    kevi_neighbor_divisor: float = 3.0         # 必要数 = max(有効な近隣数 / この値, 最小点数)
+    kevi_dense_neighbor_divisor: float = 1.5   # 東京都・神奈川県（生活振動が多い）の除数
+    kevi_isolated_diff: float = 2.0            # 近隣が無い観測点が単独で検知する diff
+    kevi_outlier_diff: float = 1.0             # 異常値判定: 直近の変化がこの値未満
+    kevi_outlier_floor: float = 3.0            # 異常値判定: 現在の値がこの値以上（近隣がある観測点）
+    kevi_outlier_floor_isolated: float = 5.0   # 同上（近隣が無い観測点）
+    kevi_outlier_avg_range: float = 1.0        # 異常値判定: |平均 − 現在の値| がこの値以内
+    kevi_outlier_neighbor_gap: float = 3.0     # 異常値判定: 近隣がすべて、現在の値よりこの値以上低い
+    kevi_merge_distance_km: float = 250.0      # この距離以内のイベントどうしを統合する
+    # 期限（検知時の震度で決まる）。境界は (Weak, Medium, Strong, Stronger) の下限。
+    kevi_level_bounds: tuple = (-1.0, 0.5, 2.5, 4.5)
+    kevi_expire_sec: tuple = (10.0, 15.0, 30.0, 60.0, 90.0)   # Weaker, Weak, Medium, Strong, Stronger
+
     # ブラックリスト（機器異常疑いの観測点を検知対象から除外する）関連。
     blacklist_shindo_threshold: float = 3.0         # 震度3以上
     blacklist_shindo_threshold_island: float = 4.5  # 離島は震度5弱以上
@@ -159,6 +200,14 @@ class DetectorConfig:
         "Strong":     4.5,  # 実震度4.5以上5.5未満
         "Stronger":   5.5,  # 実震度5.5以上
     })
+
+
+def _distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """2点間の大圏距離（km）。"""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    a = (math.sin((p2 - p1) / 2) ** 2
+         + math.cos(p1) * math.cos(p2) * math.sin(math.radians(lon2 - lon1) / 2) ** 2)
+    return 2 * 6371.0 * math.asin(min(1.0, math.sqrt(a)))
 
 
 def distance_weight(distance_km: float, peak_km: float, max_km: float) -> float:
@@ -198,6 +247,15 @@ class Station:
                                      # 震度の絶対値による無条件の救済は行わない＝自己終息する）
     _flat_and_high: bool = False    # ブラックリスト判定の仮フラグ
     _last_diff: float = 0.0         # 直近の ingest で計算した、基準値との差分（スコア計算用）
+    # --- algorithm="kevi" 用 ---
+    near_points: list | None = None  # 近隣（半径50km以内の近い順・最大12点）の観測点コード。None は未計算
+    dense_region: bool = False       # 東京都・神奈川県（生活振動が多く、近隣の必要数を増やす）
+    location: tuple | None = None    # (緯度, 経度)。イベントどうしの距離統合に使う
+    evented_at: float = 0.0
+    expire_at: float = 0.0
+    _kevi_latest: float | None = None   # 欠測でなければ最新値
+    _kevi_diff: float = 0.0             # 直近約10秒の「最新値 − 最古値」
+    _kevi_avg: float = 0.0
     # 距離重み付けスコア用の近隣 [(観測点コード, 重み), ...]。空なら従来の判定のみ。
     score_neighbors: list = field(default_factory=list)
 
@@ -288,12 +346,18 @@ class EventManager:
         neighbors: list[str] | None = None,
         is_island: bool = False,
         score_neighbors: list[tuple[str, float]] | None = None,
+        near_points: list[str] | None = None,
+        dense_region: bool = False,
+        location: tuple[float, float] | None = None,
     ) -> None:
         self.stations[station_id] = Station(
             station_id=station_id,
             neighbors=neighbors or [],
             is_island=is_island,
             score_neighbors=score_neighbors or [],
+            near_points=near_points,
+            dense_region=dense_region,
+            location=location,
         )
 
     # ===============================
@@ -308,6 +372,13 @@ class EventManager:
         真にし続けてしまい、「検知が終わらないバグ」の直接原因になる
         ため、意図的に排除している）。
         """
+        if self.config.algorithm == "kevi":
+            # kevi では異常値の一時除外から復帰できるよう、除外中の観測点の履歴も蓄積する。
+            # diff などの計算は tick() で行う。
+            kst = self.stations.get(station_id)
+            if kst is not None:
+                kst.push(now, shindo, self.config.history_window_sec)
+            return
         station = self.stations.get(station_id)
         if station is None or station.blacklisted:
             return
@@ -379,6 +450,9 @@ class EventManager:
             logger.info(
                 "KyoshinDetector: 起動ウォームアップが終了しました。揺れ検知イベントの新規生成・確定を有効化します"
             )
+
+        if self.config.algorithm == "kevi":
+            return self._tick_kevi(now, in_warmup, changes)
 
         risen_ids = {sid for sid, st in self.stations.items() if st._rose_this_tick}
 
@@ -471,6 +545,199 @@ class EventManager:
                 changes.append(_Change("ended", eid, ev))
 
         return changes
+
+    # ------------------------------------------------------------------
+    # algorithm="kevi": KyoshinEewViewer（2022年12月時点）の検知アルゴリズム
+    # ------------------------------------------------------------------
+    def _kevi_expire_sec(self, shindo: float) -> float:
+        """検知時の震度に応じた、観測点の期限の延長秒数。"""
+        level = sum(1 for bound in self.config.kevi_level_bounds if shindo > bound)
+        return self.config.kevi_expire_sec[level]
+
+    def _kevi_refresh(self, st: Station, now: float) -> None:
+        """観測点の最新値・直近約10秒の上昇幅（diff）・平均を更新する。"""
+        cfg = self.config
+        if not st.history:
+            st._kevi_latest, st._kevi_diff, st._kevi_avg = None, 0.0, 0.0
+            return
+        t_last, v_last = st.history[-1]
+        samples = [v for t, v in st.history if now - t <= cfg.kevi_diff_window_sec]
+        fresh = (now - t_last) <= cfg.kevi_stale_sec
+        st._kevi_latest = v_last if fresh else None
+        st._kevi_diff = (samples[-1] - samples[0]) if (fresh and len(samples) >= 2) else 0.0
+        st._kevi_avg = sum(samples) / cfg.kevi_history_count if samples else 0.0
+
+    def _kevi_is_outlier(self, st: Station) -> bool:
+        """異常値（常に高い値を出し続ける観測点）の条件に合うか。"""
+        cfg = self.config
+        latest = st._kevi_latest
+        if latest is None or st._kevi_diff >= cfg.kevi_outlier_diff or st.event_id is not None:
+            return False
+        has_near = bool(st.near_points)
+        if latest < (cfg.kevi_outlier_floor if has_near else cfg.kevi_outlier_floor_isolated):
+            return False
+        if abs(st._kevi_avg - latest) > cfg.kevi_outlier_avg_range:
+            return False
+        if st.blacklisted or not has_near:
+            return True
+        for code in st.near_points:
+            n = self.stations.get(code)
+            n_latest = n._kevi_latest if n is not None else None
+            # 近隣が欠測のときは「周囲より高い」とは言えない（条件を満たさない）
+            if n_latest is None or (latest - n_latest) < cfg.kevi_outlier_neighbor_gap:
+                return False
+        return True
+
+    def _kevi_add_point(self, ev: SeismicEvent, st: Station, now: float) -> None:
+        """観測点をイベントに追加（または期限を延長）し、イベントの最大値・強さを更新する。"""
+        latest = st._kevi_latest
+        ev.member_station_ids.add(st.station_id)
+        st.event_id = ev.event_id
+        st.evented_at = now
+        st.expire_at = max(st.expire_at, now + self._kevi_expire_sec(latest))
+        ev.update_max(latest, self.config, now)
+        ev.last_rise_at = now
+
+    def _kevi_leave(self, st: Station, changes: list["_Change"]) -> None:
+        """観測点をイベントから外す。観測点が0件になったらイベントを終了する。"""
+        eid = st.event_id
+        st.event_id = None
+        st.expire_at = 0.0
+        ev = self.events.get(eid) if eid is not None else None
+        if ev is None:
+            return
+        ev.member_station_ids.discard(st.station_id)
+        if not ev.member_station_ids:
+            del self.events[eid]
+            changes.append(_Change("ended", eid, ev))
+
+    def _kevi_required_count(self, st: Station, available: int) -> int:
+        cfg = self.config
+        divisor = cfg.kevi_dense_neighbor_divisor if st.dense_region else cfg.kevi_neighbor_divisor
+        if st.dense_region:
+            wanted = int(max(available / divisor, cfg.kevi_neighbor_min_count))
+        else:
+            wanted = max(int(available / divisor), cfg.kevi_neighbor_min_count)
+        return min(available, wanted)
+
+    def _tick_kevi(self, now: float, in_warmup: bool, changes: list["_Change"]) -> list["_Change"]:
+        cfg = self.config
+        stations = self.stations
+        for st in stations.values():
+            self._kevi_refresh(st, now)
+
+        # 異常値の一時除外（条件を外れたら戻す）。除外した観測点数が変わったときだけログに残す。
+        disabled_before = sum(1 for st in stations.values() if st.blacklisted)
+        for st in stations.values():
+            if self._kevi_is_outlier(st):
+                st.blacklisted = True
+            elif st._kevi_latest is not None and st.blacklisted:
+                st.blacklisted = False
+        disabled_after = sum(1 for st in stations.values() if st.blacklisted)
+        if disabled_after != disabled_before:
+            logger.info(f"KyoshinDetector: 異常値の疑いで一時的に検知から除外している観測点: {disabled_after}点")
+
+        touched: dict[str, SeismicEvent] = {}
+        for sid, st in list(stations.items()):
+            if st.blacklisted:
+                continue
+            if st._kevi_diff < cfg.kevi_trigger_diff:
+                # 上昇が止まった観測点は、期限が切れたらイベントから外れる
+                if st.event_id is not None and (st.evented_at > now or st.expire_at < now):
+                    self._kevi_leave(st, changes)
+                continue
+            if st.near_points is None or st._kevi_latest is None or in_warmup:
+                continue
+
+            available = sum(1 for n in st.near_points if n in stations and stations[n].history)
+            if available == 0:
+                # 近隣が無い観測点（離島など）は、大きく上昇したときだけ単独で検知する
+                if st._kevi_diff >= cfg.kevi_isolated_diff and st.event_id is None:
+                    self._kevi_create(st, now, changes)
+                continue
+
+            rising = [
+                stations[n] for n in st.near_points
+                if n in stations and not stations[n].blacklisted
+                and stations[n]._kevi_diff >= cfg.kevi_neighbor_diff
+            ]
+            if len(rising) < self._kevi_required_count(st, available):
+                continue
+
+            # ここで「揺れている」と判定。自分と、上昇した近隣のイベントを集めて統合する。
+            event_ids: list[str] = []
+            if st.event_id is not None:
+                event_ids.append(st.event_id)
+            for n in rising:
+                if n.event_id is not None and n.event_id not in event_ids:
+                    event_ids.append(n.event_id)
+            event_ids = [eid for eid in event_ids if eid in self.events]
+            if not event_ids:
+                self._kevi_create(st, now, changes)
+                continue
+            keep_id = min(event_ids, key=lambda eid: self.events[eid].created_at)
+            for eid in event_ids:
+                if eid != keep_id:
+                    self._merge_events(keep_id, eid, now, changes)
+            self._kevi_add_point(self.events[keep_id], st, now)
+            touched[keep_id] = self.events[keep_id]
+
+        self._kevi_merge_nearby_events(now, changes)
+        for eid, ev in touched.items():
+            if eid in self.events:
+                changes.append(_Change("updated", eid, ev))
+        return changes
+
+    def _kevi_create(self, st: Station, now: float, changes: list["_Change"]) -> None:
+        ev = SeismicEvent(event_id=str(uuid.uuid4()), created_at=now, last_rise_at=now)
+        self.events[ev.event_id] = ev
+        self._kevi_add_point(ev, st, now)
+        changes.append(_Change("created", ev.event_id, ev))
+
+    def _kevi_event_bbox(self, ev: SeismicEvent):
+        pts = [self.stations[sid].location for sid in ev.member_station_ids
+               if sid in self.stations and self.stations[sid].location is not None]
+        if not pts:
+            return None, []
+        lats = [p[0] for p in pts]
+        lons = [p[1] for p in pts]
+        return (min(lats), max(lats), min(lons), max(lons)), pts
+
+    def _kevi_events_nearby(self, a: SeismicEvent, b: SeismicEvent) -> bool:
+        """2つのイベントに、kevi_merge_distance_km 以内の観測点の組があるか。"""
+        limit = self.config.kevi_merge_distance_km
+        box_a, pts_a = self._kevi_event_bbox(a)
+        box_b, pts_b = self._kevi_event_bbox(b)
+        if box_a is None or box_b is None:
+            return False
+        # 外接矩形を limit だけ広げて重ならなければ、近くない（高速な除外）
+        lat_margin = limit / 111.0
+        max_abs_lat = max(abs(box_a[0]), abs(box_a[1]), abs(box_b[0]), abs(box_b[1]))
+        lon_margin = lat_margin / max(0.2, math.cos(math.radians(min(max_abs_lat, 80.0))))
+        if (box_a[1] + lat_margin < box_b[0] or box_b[1] + lat_margin < box_a[0]
+                or box_a[3] + lon_margin < box_b[2] or box_b[3] + lon_margin < box_a[2]):
+            return False
+        for la, lo in pts_a:
+            for lb, lob in pts_b:
+                if _distance_km(la, lo, lb, lob) <= limit:
+                    return True
+        return False
+
+    def _kevi_merge_nearby_events(self, now: float, changes: list["_Change"]) -> None:
+        """近くにある（kevi_merge_distance_km 以内）イベントどうしを、古い方へ統合する。"""
+        if len(self.events) < 2 or self.config.kevi_merge_distance_km <= 0:
+            return
+        for ev in sorted(list(self.events.values()), key=lambda e: e.created_at):
+            if ev.event_id not in self.events:
+                continue
+            for other in list(self.events.values()):
+                if other.event_id == ev.event_id or other.event_id not in self.events:
+                    continue
+                if self._kevi_events_nearby(ev, other):
+                    older, newer = sorted((ev, other), key=lambda e: e.created_at)
+                    self._merge_events(older.event_id, newer.event_id, now, changes)
+                    if ev.event_id not in self.events:
+                        break
 
     def _passes_score(self, st: Station) -> bool:
         """距離重み付けスコアによる空間検証。通れば True。

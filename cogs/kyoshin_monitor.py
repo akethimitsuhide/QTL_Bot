@@ -105,6 +105,8 @@ from core.config import (
     KYOSHIN_ACTIVE_SHINDO_FLOOR,
     KYOSHIN_RISE_THRESHOLD, KYOSHIN_NEIGHBOR_TRIGGER_COUNT,
     KYOSHIN_NEIGHBOR_SCORING, KYOSHIN_SCORE_THRESHOLD_RATIO,
+    KYOSHIN_DETECT_ALGORITHM, KYOSHIN_KEVI_TRIGGER_DIFF, KYOSHIN_KEVI_NEIGHBOR_DIFF,
+    KYOSHIN_KEVI_NEIGHBOR_MIN_COUNT,
     KYOSHIN_BASELINE_WINDOW_START_SEC, KYOSHIN_BASELINE_WINDOW_END_SEC,
     KYOSHIN_HISTORY_WINDOW_SEC, KYOSHIN_EVENT_TIMEOUT_SEC,
     KYOSHIN_STARTUP_WARMUP_SEC,
@@ -123,7 +125,7 @@ from core.kyoshin_detector import DetectorConfig, SeismicEvent
 from core.maintenance import MaintenanceState, format_jst, parse_duration
 from core.kyoshin_image_monitor import KyoshinImageMonitor
 from core.kyoshin_stations import (
-    StationStore, KyoshinStationMeta, build_k_nearest_neighbors, build_score_neighbors,
+    StationStore, KyoshinStationMeta, build_k_nearest_neighbors, build_score_neighbors, build_near_points, DENSE_REGIONS,
     make_shindo_decoder, make_patch_shindo_sampler,
 )
 from core.kyoshin_shared import (
@@ -288,6 +290,10 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
                 neighbor_trigger_count=KYOSHIN_NEIGHBOR_TRIGGER_COUNT,
                 score_enabled=KYOSHIN_NEIGHBOR_SCORING,
                 score_threshold_ratio=KYOSHIN_SCORE_THRESHOLD_RATIO,
+                algorithm=KYOSHIN_DETECT_ALGORITHM,
+                kevi_trigger_diff=KYOSHIN_KEVI_TRIGGER_DIFF,
+                kevi_neighbor_diff=KYOSHIN_KEVI_NEIGHBOR_DIFF,
+                kevi_neighbor_min_count=KYOSHIN_KEVI_NEIGHBOR_MIN_COUNT,
                 baseline_window_start_sec=KYOSHIN_BASELINE_WINDOW_START_SEC,
                 baseline_window_end_sec=KYOSHIN_BASELINE_WINDOW_END_SEC,
                 history_window_sec=KYOSHIN_HISTORY_WINDOW_SEC,
@@ -529,6 +535,17 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
                 self._score_neighbors_signature = signature
                 self._score_neighbors_cache = score_map
 
+        # algorithm="kevi" 用の近隣（半径50km以内の近い順・最大12点。東京都・神奈川県は15点）。
+        near_map: dict = {}
+        if KYOSHIN_DETECT_ALGORITHM == "kevi":
+            near_sig = tuple(sorted((st.code, st.region, st.latitude, st.longitude) for st in stations))
+            if near_sig == getattr(self, "_near_points_signature", None):
+                near_map = self._near_points_cache
+            else:
+                near_map = await loop.run_in_executor(None, build_near_points, stations)
+                self._near_points_signature = near_sig
+                self._near_points_cache = near_map
+
         new_count = 0
         for st in stations:
             self._station_by_code[st.code] = st
@@ -539,6 +556,9 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
                 self.monitor.event_manager.register_station(
                     st.code, neighbors=neighbors, is_island=st.is_island,
                     score_neighbors=score_map.get(st.code),
+                    near_points=near_map.get(st.code),
+                    dense_region=st.region in DENSE_REGIONS,
+                    location=(st.latitude, st.longitude),
                 )
                 new_count += 1
             else:
@@ -546,11 +566,14 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
                 # 保持したまま、近隣リストのみ更新する
                 existing.neighbors = neighbors
                 existing.score_neighbors = score_map.get(st.code, [])
+                existing.near_points = near_map.get(st.code)
+                existing.dense_region = st.region in DENSE_REGIONS
+                existing.location = (st.latitude, st.longitude)
 
         self._stations_initialized = True
         logger.info(
             f"KyoshinMonitorCog: 実観測点を{len(stations)}件登録しました"
-            f"（新規{new_count}件、K近傍={KYOSHIN_NEIGHBOR_K}）"
+            f"（新規{new_count}件、検知方式={KYOSHIN_DETECT_ALGORITHM}、K近傍={KYOSHIN_NEIGHBOR_K}）"
         )
 
     async def _stations_refresh_loop(self) -> None:
