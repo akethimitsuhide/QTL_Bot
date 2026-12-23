@@ -232,7 +232,7 @@ def run_env_starter() -> None:
                 content = _set_env_line(content, "AQUESTALK_SPEED", speed)
                 # 使わないScratchTTS側をコメントアウト
                 for key in ("SCRATCHTTS_URL", "SCRATCHTTS_LOCALE",
-                            "SCRATCHTTS_GENDER", "SCRATCHTTS_TIMEOUT_SEC", "SCRATCHTTS_VOLUME"):
+                            "SCRATCHTTS_GENDER", "SCRATCHTTS_TIMEOUT_SEC", "SCRATCHTTS_VOLUME", "SCRATCHTTS_SPEED"):
                     content = _comment_out_line(content, key)
             else:  # scratchtts
                 locale = _ask("読み上げ言語ロケール", default="ja-JP")
@@ -245,7 +245,7 @@ def run_env_starter() -> None:
             # コメントアウトする（TTS_ENGINEはデフォルトのaquestalkのまま
             # だが、AQUESTALK_PATH未設定により機能自体が自動的に無効化される）。
             for key in ("AQUESTALK_PATH", "AQUESTALK_SPEED", "SCRATCHTTS_URL",
-                        "SCRATCHTTS_LOCALE", "SCRATCHTTS_GENDER", "SCRATCHTTS_TIMEOUT_SEC", "SCRATCHTTS_VOLUME"):
+                        "SCRATCHTTS_LOCALE", "SCRATCHTTS_GENDER", "SCRATCHTTS_TIMEOUT_SEC", "SCRATCHTTS_VOLUME", "SCRATCHTTS_SPEED"):
                 content = _comment_out_line(content, key)
         print()
 

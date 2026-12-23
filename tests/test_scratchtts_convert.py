@@ -12,8 +12,10 @@ from core import tts_engines as tts
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg が無い")
-def test_mp3_is_converted_to_wav(monkeypatch):
+@pytest.mark.parametrize("speed", [1.0, 1.25])
+def test_mp3_is_converted_to_wav(monkeypatch, speed):
     monkeypatch.setattr(tts, "FFMPEG_PATH", "ffmpeg")
+    monkeypatch.setattr(tts, "SCRATCHTTS_SPEED", speed)
     mp3 = subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
          "-ar", "22050", "-ac", "1", "-f", "mp3", "pipe:1"],
@@ -22,8 +24,8 @@ def test_mp3_is_converted_to_wav(monkeypatch):
     out = asyncio.run(tts._pitch_shift_ffmpeg(mp3, tts._PITCH_RATIO))
     with wave.open(io.BytesIO(out), "rb") as wf:
         assert (wf.getnchannels(), wf.getsampwidth(), wf.getframerate()) == (1, 2, 44100)
-    # 長さは変えない
-    assert tts.estimate_wav_seconds(out) == pytest.approx(2.0, abs=0.2)
+    # ピッチ変換では長さを変えず、話す速さの分だけ短くなる
+    assert tts.estimate_wav_seconds(out) == pytest.approx(2.0 / speed, abs=0.15)
 
 
 class _Response:

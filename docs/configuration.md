@@ -254,6 +254,7 @@
 | `SCRATCHTTS_GENDER` | female | ScratchTTS の声の性別（`female` / `male`） |
 | `SCRATCHTTS_TIMEOUT_SEC` | 10 | ScratchTTS APIリクエストのタイムアウト秒数 |
 | `SCRATCHTTS_VOLUME` | 2.5 | ScratchTTS の読み上げ音量の倍率（0.1〜10。1 で取得した音声のまま） |
+| `SCRATCHTTS_SPEED` | 1.15 | ScratchTTS の話す速さの倍率（0.8〜2.0。大きいほど速い。声の高さは変わらない） |
 | `FFMPEG_PATH` | ffmpeg | ScratchTTS のピッチシフトに使う ffmpeg のコマンド／パス（PATH が通っていない場合は絶対パス） |
 | `AUDIO_PLAYER` | aplay | 読み上げ音声の再生コマンド（標準入力の WAV を再生できるもの。`aplay` 等） |
 | `SPEECH_QUEUE_MAXSIZE` | 200 | 音声読み上げキューの最大サイズ（優先度の小さい順に読み上げ、同じ優先度は到着順） |

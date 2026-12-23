@@ -259,6 +259,8 @@ if SCRATCHTTS_GENDER not in ("female", "male"):
 SCRATCHTTS_TIMEOUT_SEC = float(os.getenv("SCRATCHTTS_TIMEOUT_SEC", "10"))
 # 読み上げ音量の倍率。Scratch 本体は読み上げを 250% で再生するため、既定は 2.5。
 SCRATCHTTS_VOLUME = min(10.0, max(0.1, _env_float("SCRATCHTTS_VOLUME", 2.5)))
+# 読み上げの速さの倍率（1.0 で取得した音声のまま。声の高さは変わらない）。
+SCRATCHTTS_SPEED = min(2.0, max(0.8, _env_float("SCRATCHTTS_SPEED", 1.15)))
 
 # ===============================
 # チャンネル ID 設定
