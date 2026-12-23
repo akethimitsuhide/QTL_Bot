@@ -1,0 +1,61 @@
+"""ScratchTTS の応答（MP3）が WAV に変換され、生の MP3 が再生に回らないこと。"""
+import asyncio
+import io
+import shutil
+import subprocess
+import wave
+
+import pytest
+
+from core import tts_engines as tts
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg が無い")
+def test_mp3_is_converted_to_wav(monkeypatch):
+    monkeypatch.setattr(tts, "FFMPEG_PATH", "ffmpeg")
+    mp3 = subprocess.run(
+        ["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+         "-ar", "22050", "-ac", "1", "-f", "mp3", "pipe:1"],
+        check=True, capture_output=True,
+    ).stdout
+    out = asyncio.run(tts._pitch_shift_ffmpeg(mp3, tts._PITCH_RATIO))
+    with wave.open(io.BytesIO(out), "rb") as wf:
+        assert (wf.getnchannels(), wf.getsampwidth(), wf.getframerate()) == (1, 2, 44100)
+    # 長さは変えない
+    assert tts.estimate_wav_seconds(out) == pytest.approx(2.0, abs=0.2)
+
+
+class _Response:
+    status = 200
+
+    def __init__(self, body):
+        self._body = body
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc):
+        return False
+
+    async def read(self):
+        return self._body
+
+
+@pytest.mark.parametrize("body,playable", [
+    (b"ID3\x04\x00\x00\x00\x00\x00\x00data", False),
+    (b"RIFF\x00\x00\x00\x00WAVEdata", True),
+])
+def test_conversion_failure_never_returns_non_wav(monkeypatch, body, playable):
+    class Session:
+        def get(self, url):
+            return _Response(body)
+
+    async def session():
+        return Session()
+
+    async def fail(*args):
+        return None
+
+    monkeypatch.setattr(tts, "_get_scratchtts_session", session)
+    monkeypatch.setattr(tts, "_pitch_shift_ffmpeg", fail)
+    assert asyncio.run(tts.synthesize_scratchtts("テスト")) == (body if playable else None)

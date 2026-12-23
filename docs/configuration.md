@@ -254,11 +254,11 @@
 | `SCRATCHTTS_GENDER` | female | ScratchTTS の声の性別（`female` / `male`） |
 | `SCRATCHTTS_TIMEOUT_SEC` | 10 | ScratchTTS APIリクエストのタイムアウト秒数 |
 | `FFMPEG_PATH` | ffmpeg | ScratchTTS のピッチシフトに使う ffmpeg のコマンド／パス（PATH が通っていない場合は絶対パス） |
-| `AUDIO_PLAYER` | aplay | 音声再生コマンド（`aplay` / `mpg123` 等） |
+| `AUDIO_PLAYER` | aplay | 読み上げ音声の再生コマンド（標準入力の WAV を再生できるもの。`aplay` 等） |
 | `SPEECH_QUEUE_MAXSIZE` | 200 | 音声読み上げキューの最大サイズ（優先度の小さい順に読み上げ、同じ優先度は到着順） |
 | `MP3_QUEUE_MAXSIZE` | 50 | MP3 再生キューの最大サイズ（共通 AudioCog は優先度順: 警報 → キャンセル → 予報 → 最終報・更新 → その他、同じ優先度は到着順。更新音は再生待ちに残っている間は積み増さない） |
 
-`TTS_ENGINE=scratchtts` では、取得した音声を ffmpeg で約3セミトーンピッチアップして再生する（`ffmpeg` が必要）。`--starter` で選ばなかった方のエンジンの設定行は `.env` 内でコメントアウトされる。
+`TTS_ENGINE=scratchtts` では、取得した音声（MP3）を ffmpeg で約3セミトーンピッチアップした WAV に変換して再生する（`ffmpeg` が必要。変換できない場合は雑音を避けるため再生しない）。`--starter` で選ばなかった方のエンジンの設定行は `.env` 内でコメントアウトされる。
 
 音声の合成・再生に使う外部プロセス（AquesTalkPi・ffmpeg・`AUDIO_PLAYER`）には待ち時間の上限がある（設定項目はない）。合成（AquesTalkPi・ffmpeg）は20秒、再生は「音声の長さ＋15秒」（最低30秒。WAV 以外で長さを判定できない場合は120秒）。超えたプロセスは強制終了してエラーを記録し、次の読み上げへ進む（以前は1回固まると、以後の読み上げがすべて止まった）。
 

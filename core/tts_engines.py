@@ -7,7 +7,7 @@ TTS_ENGINE の設定値に応じて、テキストから再生可能な音声バ
 現在サポートするエンジン:
     - "aquestalk"  : ローカルの AquesTalkPi バイナリ（raw wav 出力）
     - "scratchtts" : Scratch の音声合成API（https://synthesis-service.scratch.mit.edu/synth）
-                     を HTTP 経由で呼び出す。取得した音声は ffmpeg で
+                     を HTTP 経由で呼び出す。取得した音声（MP3）は ffmpeg で
                      約3セミトーン（2^(3/12)倍）ピッチアップして返す
                      （ScratchTTSの声が低めに聞こえるための調整。
                      テンポ・再生時間は変えずピッチだけを上げる）。
@@ -143,45 +143,14 @@ async def synthesize_scratchtts(text: str) -> bytes | None:
         return None
 
     pitched = await _pitch_shift_ffmpeg(raw_audio, _PITCH_RATIO)
-    if pitched is None:
-        # ピッチシフトに失敗しても、元音声はそのまま再生できるようフォールバック
+    if pitched is not None:
+        return pitched
+    # aplay は MP3 などを生の PCM とみなして雑音を鳴らすため、WAV 以外は再生しない
+    if raw_audio[:4] == b"RIFF" and raw_audio[8:12] == b"WAVE":
         logger.warning("ScratchTTS: ピッチシフトに失敗したため、元の音声をそのまま使用します")
         return raw_audio
-    return pitched
-
-
-def _probe_sample_rate_via_wave(audio_bytes: bytes) -> int | None:
-    """
-    Python標準ライブラリの wave モジュールで、WAVファイルのヘッダーから
-    直接サンプルレートを読み取る。
-
-    【2026-08-04: ffprobe依存の完全撤廃】
-    当初は wave モジュールでの解析に失敗した場合、外部コマンド
-    ffprobe にフォールバックしていたが、ffprobe自体への依存を無くす
-    方針としたため、フォールバック先を廃止しこの関数のみで完結させる。
-    ScratchTTS APIのレスポンスがWAV形式でない場合（MP3等）はここでは
-    解析できず None を返す。呼び出し元（_pitch_shift_ffmpeg）はこれを
-    「サンプルレート不明のためピッチシフト不可」として扱い、
-    synthesize_scratchtts側で元音声をそのまま再生するフォールバックに
-    委ねる（ピッチアップされないだけで、音声そのものは再生される）。
-    """
-    try:
-        with io.BytesIO(audio_bytes) as buf:
-            with wave.open(buf, "rb") as wf:
-                return wf.getframerate()
-    except (wave.Error, EOFError, Exception):
-        return None
-
-
-def _probe_sample_rate(audio_bytes: bytes) -> int | None:
-    """
-    音声データの実サンプルレート(Hz)を取得する。
-
-    wave モジュールでのWAVヘッダー直接解析のみで完結する
-    （外部コマンドへの依存なし）。WAV形式でないデータの場合は
-    None を返す。
-    """
-    return _probe_sample_rate_via_wave(audio_bytes)
+    logger.warning("ScratchTTS: WAV に変換できないため再生をスキップします（ffmpeg を確認してください）")
+    return None
 
 
 # 音声合成プロセス（AquesTalkPi・ffmpeg）の待ち時間の上限。通常は1秒未満で終わる処理のため、
@@ -210,30 +179,17 @@ def estimate_wav_seconds(audio_bytes: bytes) -> float | None:
 
 async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
     """
-    ffmpeg の asetrate + atempo フィルタで、再生時間を変えずにピッチだけを
-    ratio 倍にする。
+    音声（MP3・WAV など ffmpeg が読める形式）を、再生時間を変えずにピッチだけ
+    ratio 倍にした WAV（16bit・モノラル・44.1kHz）へ変換する。
 
-    asetrate でサンプルレートを ratio 倍にすると、ピッチも再生速度も
-    ratio 倍になってしまうため、atempo で速度を 1/ratio 倍に戻すことで
-    「ピッチだけが ratio 倍、テンポは変わらない」状態にする。
-    出力フォーマットは wav に統一する（pygame.mixer.music.load で
-    そのまま再生できるようにするため）。
+    先に 44.1kHz へ揃えてから asetrate で ratio 倍にするため、入力の
+    サンプルレートを事前に調べる必要はない。asetrate で上がった再生速度は
+    atempo で 1/ratio 倍にして戻す。
     """
-    # asetrate は「出力サンプルレートをこの値にする」フィルタで、これにより
-    # ピッチも再生速度も変化する。ffmpeg のフィルタ式内では入力の実際の
-    # サンプルレートを参照する変数は使えないため、事前に wave モジュール
-    # （Python標準ライブラリ、外部コマンド不要）で入力音声の実サンプル
-    # レートを取得し、それに ratio を掛けた具体的な数値を asetrate に
-    # 渡す。その後 atempo で速度を 1/ratio 倍に戻し、テンポ（再生時間）
-    # を元に戻す。入力がWAV形式でない場合はサンプルレートを取得できず
-    # ピッチシフト自体を諦める（呼び出し元が元音声そのままの再生に
-    # フォールバックする）。
-    input_sample_rate = _probe_sample_rate(audio_bytes)
-    if input_sample_rate is None:
-        logger.warning("ffmpeg: 入力音声のサンプルレート取得に失敗しました")
-        return None
-    new_sample_rate = int(round(input_sample_rate * ratio))
-    filter_chain = f"asetrate={new_sample_rate},aresample=44100,atempo={1/ratio}"
+    filter_chain = (
+        f"aresample=44100,asetrate={round(44100 * ratio)},"
+        f"aresample=44100,atempo={1/ratio}"
+    )
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -241,6 +197,8 @@ async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
             "-y",
             "-i", "pipe:0",
             "-filter:a", filter_chain,
+            "-ac", "1",
+            "-c:a", "pcm_s16le",
             "-f", "wav",
             "pipe:1",
             stdin=asyncio.subprocess.PIPE,
