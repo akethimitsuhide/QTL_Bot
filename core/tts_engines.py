@@ -36,6 +36,7 @@ from core.proc_util import communicate_with_timeout
 from core.config import (
     AQUESTALK_PATH, AQUESTALK_SPEED,
     SCRATCHTTS_URL, SCRATCHTTS_LOCALE, SCRATCHTTS_GENDER, SCRATCHTTS_TIMEOUT_SEC,
+    SCRATCHTTS_VOLUME,
     FFMPEG_PATH,
 )
 
@@ -181,6 +182,7 @@ async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
     """
     音声（MP3・WAV など ffmpeg が読める形式）を、再生時間を変えずにピッチだけ
     ratio 倍にした WAV（16bit・モノラル・44.1kHz）へ変換する。
+    音量は SCRATCHTTS_VOLUME 倍にし、音割れはリミッターで抑える。
 
     先に 44.1kHz へ揃えてから asetrate で ratio 倍にするため、入力の
     サンプルレートを事前に調べる必要はない。asetrate で上がった再生速度は
@@ -188,7 +190,8 @@ async def _pitch_shift_ffmpeg(audio_bytes: bytes, ratio: float) -> bytes | None:
     """
     filter_chain = (
         f"aresample=44100,asetrate={round(44100 * ratio)},"
-        f"aresample=44100,atempo={1/ratio}"
+        f"aresample=44100,atempo={1/ratio},"
+        f"volume={SCRATCHTTS_VOLUME},alimiter=limit=0.95:level=false"
     )
 
     try:

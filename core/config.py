@@ -257,6 +257,8 @@ if SCRATCHTTS_GENDER not in ("female", "male"):
     logger.warning(f"SCRATCHTTS_GENDER の値が不正です（{SCRATCHTTS_GENDER!r}）。female にフォールバックします")
     SCRATCHTTS_GENDER = "female"
 SCRATCHTTS_TIMEOUT_SEC = float(os.getenv("SCRATCHTTS_TIMEOUT_SEC", "10"))
+# 読み上げ音量の倍率。Scratch 本体は読み上げを 250% で再生するため、既定は 2.5。
+SCRATCHTTS_VOLUME = min(10.0, max(0.1, _env_float("SCRATCHTTS_VOLUME", 2.5)))
 
 # ===============================
 # チャンネル ID 設定
