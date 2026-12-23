@@ -99,7 +99,7 @@ from core.tsunami_validity import (
 from core.helpers import truncate_embed_description, format_jma_time
 from core.yomiage import TSUNAMI_DEFAULTS, TSUNAMI_TAGS, TemplateSet
 from core.audio import AudioMixin
-from core.startup_guard import reported_since_start
+from core.startup_guard import reported_since_start, p2p_received_since_start
 from core.gis_render import (
     render_tsunami_map, render_tsunami_observation_map, render_tsunami_offshore_map,
 )
@@ -540,18 +540,12 @@ class TsunamiCog(commands.Cog, AudioMixin):
                     f"原因調査用の生データ: {data!r}"
                 )
 
-            if self.last_tsunami_id is None:
+            # 起動時の /v2/history 取得に失敗すると未初期化のまま最初の受信を迎える。
+            # 起動後の情報はそのまま通知へ進み、起動前の情報だけを記録する。
+            if self.last_tsunami_id is None and not p2p_received_since_start(data):
                 if data_id is not None:
                     self.last_tsunami_id = data_id
                     logger.info(f"handle_p2p_tsunami: 起動時の既存最新情報を記録（通知はしない） id={data_id}")
-                else:
-                    # 起動直後の最初のメッセージがidなしだった場合、
-                    # last_tsunami_idをNoneのままにしておく。次に来る
-                    # 有効なid付きメッセージから通常運用を開始する。
-                    logger.warning(
-                        "handle_p2p_tsunami: 起動時最初の受信メッセージにidが"
-                        "ありません。次の有効なメッセージまで初期化を待機します"
-                    )
                 return
 
             if data_id is not None and data_id == self.last_tsunami_id:

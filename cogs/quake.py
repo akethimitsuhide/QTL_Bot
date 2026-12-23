@@ -75,6 +75,7 @@ from core.constants import (
 )
 from core.helpers import format_jma_time, format_latlon
 from core.audio import AudioClientMixin
+from core.startup_guard import p2p_received_since_start
 from core.yomiage import QUAKE_DEFAULTS, QUAKE_TAGS, TemplateSet
 from core.ews_signal import generate_ews_pcm
 from core.notification_log import record_notification
@@ -276,23 +277,12 @@ class QuakeInfoCog(commands.Cog, AudioClientMixin):
                     f"原因調査用の生データ: {data!r}"
                 )
 
-            if self.last_quake_id is None:
+            # 起動時の /v2/history 取得に失敗すると未初期化のまま最初の受信を迎える。
+            # 起動後の情報はそのまま通知へ進み、起動前の情報だけを記録する。
+            if self.last_quake_id is None and not p2p_received_since_start(data):
                 if data_id is not None:
                     self.last_quake_id = data_id
                     logger.info(f"handle_p2p_quake: 起動時の既存最新情報を記録（通知はしない） id={data_id}")
-                else:
-                    # 起動直後の最初のメッセージがidなしだった場合、
-                    # last_quake_idをNoneのままにしておく。ここでNone以外の
-                    # 値（例えば固定のダミー文字列等）を入れてしまうと、
-                    # 次に来る正常なid付きメッセージ（＝実際の新着情報）が
-                    # 「id != last_quake_id」の判定を通過して通知される。
-                    # つまり実質的には「起動直後にidなしメッセージが来た場合、
-                    # 次に来る有効なid付きメッセージから通常運用を開始する」
-                    # 挙動になる。
-                    logger.warning(
-                        "handle_p2p_quake: 起動時最初の受信メッセージにidが"
-                        "ありません。次の有効なメッセージまで初期化を待機します"
-                    )
                 return
 
             if data_id is not None and data_id == self.last_quake_id:

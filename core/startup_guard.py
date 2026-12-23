@@ -23,14 +23,15 @@ _JST = timezone(timedelta(hours=9))
 
 def parse_report_epoch(raw) -> Optional[float]:
     """
-    JMA の発表時刻文字列（ISO 8601。例: "2026-09-30T14:08:00+09:00"）を
-    UNIX 時刻（秒）に変換する。タイムゾーンが無い場合は JST とみなす。
+    発表時刻文字列を UNIX 時刻（秒）に変換する。対応形式は JMA の ISO 8601
+    （例: "2026-09-30T14:08:00+09:00"）と P2P地震情報の
+    "2026/09/30 14:08:00.123"。タイムゾーンが無い場合は JST とみなす。
     解析できない場合は None。
     """
     if not raw or not isinstance(raw, str):
         return None
     try:
-        dt = datetime.fromisoformat(raw.strip())
+        dt = datetime.fromisoformat(raw.strip().replace("/", "-"))
     except ValueError:
         return None
     if dt.tzinfo is None:
@@ -45,3 +46,11 @@ def reported_since_start(raw) -> bool:
     """
     epoch = parse_report_epoch(raw)
     return epoch is not None and epoch >= BOT_START_EPOCH
+
+
+def p2p_received_since_start(data: dict) -> bool:
+    """
+    P2P地震情報のメッセージが Bot の起動時刻以降のものなら True。
+    配信時刻 time（ミリ秒まで）を優先し、無ければ発表時刻 issue.time を使う。
+    """
+    return reported_since_start(data.get("time") or (data.get("issue") or {}).get("time"))
