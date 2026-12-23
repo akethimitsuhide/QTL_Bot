@@ -120,7 +120,7 @@ def color2position(r: int, g: int, b: int) -> Optional[float]:
     return max(p, 0)
 
 
-def make_shindo_decoder(inactive_sentinel: float):
+def make_shindo_decoder(inactive_sentinel: Optional[float]):
     """
     shindo_from_rgb(r, g, b) -> float を生成するファクトリ。
 
@@ -129,7 +129,7 @@ def make_shindo_decoder(inactive_sentinel: float):
     「7.0を絶対に返さない」という安全設計上の理由から、フォーク版の
     無効値センチネル（7.0）はそのまま使わない（モジュール docstring 参照）。
     """
-    def shindo_from_rgb(r: int, g: int, b: int) -> float:
+    def shindo_from_rgb(r: int, g: int, b: int) -> Optional[float]:
         v = shindo_from_rgb_or_none(r, g, b)
         return inactive_sentinel if v is None else v
     return shindo_from_rgb
@@ -156,7 +156,7 @@ def shindo_from_rgb_or_none(r: int, g: int, b: int) -> Optional[float]:
     return shindo
 
 
-def make_patch_shindo_sampler(inactive_sentinel: float, radius: int, aggregation: str = "median"):
+def make_patch_shindo_sampler(inactive_sentinel: Optional[float], radius: int, aggregation: str = "median"):
     """
     【2026-09-09 追加】パッチサンプリング方式の shindo_from_patch(pixels,
     x, y, w, h) -> float を生成するファクトリ。
@@ -197,7 +197,7 @@ def make_patch_shindo_sampler(inactive_sentinel: float, radius: int, aggregation
     if aggregation not in ("median", "mean"):
         raise ValueError(f"aggregation は 'median' か 'mean' を指定してください: {aggregation!r}")
 
-    def shindo_from_patch(pixels, x: int, y: int, w: int, h: int) -> float:
+    def shindo_from_patch(pixels, x: int, y: int, w: int, h: int) -> Optional[float]:
         values: list[float] = []
         for dy in range(-radius, radius + 1):
             py = y + dy

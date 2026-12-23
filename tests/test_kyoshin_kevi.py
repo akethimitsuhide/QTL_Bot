@@ -244,3 +244,13 @@ def test_default_algorithm_stays_legacy_and_ingest_keeps_disabled_stations():
     mgr.stations["c0_0"].blacklisted = True
     mgr.ingest("c0_0", 1.0, 1.0)
     assert mgr.stations["c0_0"].history                                      # 除外中も履歴は蓄積する
+
+
+def test_inactive_pixel_is_missing_when_sentinel_is_none():
+    """色の無い画素は、代表値に置き換えず欠測（None）にできる。"""
+    from core.kyoshin_stations import make_patch_shindo_sampler, make_shindo_decoder
+
+    gray = (128, 128, 128)
+    assert make_shindo_decoder(None)(*gray) is None
+    pixels = {(0, 0): gray}
+    assert make_patch_shindo_sampler(None, 1)(pixels, 0, 0, 1, 1) is None

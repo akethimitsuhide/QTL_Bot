@@ -207,8 +207,11 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
         self._stations_initialized = False
         self._stations_refresh_task = None
 
+        # kevi は参考元と同じく、色の無い観測点を欠測（None）にして取り込まない。低い代表値に
+        # 置き換えると、色が戻っただけで「急上昇」になり、誤検知の原因になる。
+        inactive = None if KYOSHIN_DETECT_ALGORITHM == "kevi" else KYOSHIN_ACTIVE_SHINDO_FLOOR - 1.0
         self._shindo_from_rgb = make_shindo_decoder(
-            inactive_sentinel=KYOSHIN_ACTIVE_SHINDO_FLOOR - 1.0
+            inactive_sentinel=inactive
         )
         # 【2026-09-09 追加】KYOSHIN_PATCH_RADIUS>=1のときのみ使うパッチ
         # サンプラー。半径0（既定）のままなら作らず、従来通り
@@ -217,7 +220,7 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
         self._shindo_from_patch = None
         if KYOSHIN_PATCH_RADIUS >= 1:
             self._shindo_from_patch = make_patch_shindo_sampler(
-                inactive_sentinel=KYOSHIN_ACTIVE_SHINDO_FLOOR - 1.0,
+                inactive_sentinel=inactive,
                 radius=KYOSHIN_PATCH_RADIUS,
                 aggregation=KYOSHIN_PATCH_AGGREGATION,
             )
@@ -731,10 +734,12 @@ class KyoshinMonitorCog(commands.Cog, AudioClientMixin):
                 # 配信元の画像仕様変更等で起こりうる）は静穏扱いにする
                 continue
             if self._shindo_from_patch is not None:
-                shindo_map[code] = self._shindo_from_patch(pixels, x, y, w, h)
+                shindo = self._shindo_from_patch(pixels, x, y, w, h)
             else:
                 r, g, b = pixels[x, y]
-                shindo_map[code] = self._shindo_from_rgb(r, g, b)
+                shindo = self._shindo_from_rgb(r, g, b)
+            if shindo is not None:  # None は欠測（kevi）
+                shindo_map[code] = shindo
         decode_sampling_elapsed = time.perf_counter() - t_decode_start
 
         total_elapsed = download_elapsed + decode_sampling_elapsed
