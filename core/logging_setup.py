@@ -45,8 +45,8 @@ class _RateLimitedHandler(logging.Handler):
         self._inner.setLevel(level)
 
     def emit(self, record: logging.LogRecord):
-        # ERROR/CRITICAL は常に出力
-        if record.levelno >= logging.ERROR:
+        # ERROR/CRITICAL と、no_dedup を指定したログ（読み上げの経過）は常に出力
+        if record.levelno >= logging.ERROR or getattr(record, "no_dedup", False):
             self._inner.emit(record)
             return
         key = f"{record.levelno}:{record.getMessage()}"

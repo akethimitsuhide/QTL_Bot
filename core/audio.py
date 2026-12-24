@@ -84,6 +84,9 @@ def _player_timeout_sec(audio_out: bytes) -> float:
 _speech_seq = itertools.count()
 _SPEECH_LATEST_MAX = 1000   # replace_key ごとの最新番号の保持数の上限（古いキーから捨てる）
 
+# 読み上げの経過ログは、同じ本文が続いても省略しない（ログの重複抑制の対象外にする）
+_NO_DEDUP = {"no_dedup": True}
+
 # MP3（効果音）キューの取り出し順（2026-12-19 追加）。小さいほど先に再生する。
 # 【経緯】実機（2026-12-18 北海道東方沖）で、警報チャイム（high_alert）が先に積まれた
 # 予報チャイム（eew3）の再生後まで約2秒待たされた。警報系を先着順の列の前へ割り込ませる。
@@ -190,23 +193,36 @@ class AudioMixin:
             return
         try:
             seq = next(_speech_seq)
+            replaces_waiting = self._has_waiting_speech(replace_key)
             self.speech_queue.put_nowait((priority, seq, text, replace_key))
             if replace_key is not None:
                 latest = self.__dict__.setdefault("_speech_latest", {})
-                if latest.get(replace_key, -1) >= 0:
-                    logger.info(f"音声キュー: 再生待ちの古い読み上げを新しい報に置き換え key={replace_key}")
+                if replaces_waiting:
+                    logger.info(f"音声キュー: 再生待ちの古い読み上げを新しい報に置き換え key={replace_key}",
+                                extra=_NO_DEDUP)
                 latest.pop(replace_key, None)       # 挿入順を更新（古いキーから間引くため）
                 latest[replace_key] = seq
                 while len(latest) > _SPEECH_LATEST_MAX:
                     del latest[next(iter(latest))]
             logger.info(
                 f"音声キュー追加 [優先度{priority}] "
-                f"(深さ: {self.speech_queue.qsize()}/{SPEECH_QUEUE_MAXSIZE}): {text[:60]}"
+                f"(深さ: {self.speech_queue.qsize()}/{SPEECH_QUEUE_MAXSIZE}): {text[:60]}",
+                extra=_NO_DEDUP,
             )
         except asyncio.QueueFull:
             logger.warning(
                 f"音声キューが満杯です (深さ: {self.speech_queue.qsize()}): {text[:60]} はスキップされました"
             )
+
+    def _has_waiting_speech(self, replace_key: str | None) -> bool:
+        """同じ replace_key の、まだ読まれる予定の読み上げがキューに残っていれば True。"""
+        if replace_key is None:
+            return False
+        # PriorityQueue は中身を覗く公開 API が無いため _queue を参照する（件数は上限あり）
+        return any(
+            key == replace_key and not self._speech_is_stale(seq, key)
+            for _, seq, _, key in self.speech_queue._queue
+        )
 
     def _speech_is_stale(self, seq: int, replace_key: str | None) -> bool:
         """取り出した読み上げが、同じ replace_key のより新しい読み上げに置き換えられていれば True。
@@ -235,7 +251,7 @@ class AudioMixin:
             try:
                 priority, _seq, text, replace_key = await self.speech_queue.get()
                 if self._speech_is_stale(_seq, replace_key):
-                    logger.info(f"音声再生スキップ（新しい報に置き換え済み）: {text[:60]}")
+                    logger.info(f"音声再生スキップ（新しい報に置き換え済み）: {text[:60]}", extra=_NO_DEDUP)
                     self.speech_queue.task_done()
                     continue
                 queue_size = self.speech_queue.qsize()
@@ -243,7 +259,8 @@ class AudioMixin:
                 if queue_size >= queue_warn_threshold:
                     logger.warning(f"音声キュー圧力高 (深さ: {queue_size}/{SPEECH_QUEUE_MAXSIZE})")
 
-                logger.info(f"音声再生開始 [優先度{priority}] (キュー深さ: {queue_size}): {text[:60]}")
+                logger.info(f"音声再生開始 [優先度{priority}] (キュー深さ: {queue_size}): {text[:60]}",
+                            extra=_NO_DEDUP)
 
                 audio_out = await synthesize(TTS_ENGINE, text)
 
@@ -259,7 +276,7 @@ class AudioMixin:
                             play_proc, audio_out,
                             timeout=_player_timeout_sec(audio_out), label=AUDIO_PLAYER,
                         )
-                        logger.info(f"{AUDIO_PLAYER} 終了コード={play_proc.returncode}")
+                        logger.info(f"{AUDIO_PLAYER} 終了コード={play_proc.returncode}", extra=_NO_DEDUP)
                         if play_err and play_proc.returncode != 0:
                             logger.warning(f"{AUDIO_PLAYER} stderr: {play_err.decode(errors='replace')[:200]}")
                     except asyncio.TimeoutError:

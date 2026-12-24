@@ -316,7 +316,7 @@
 | `LOG_MAX_BYTES` | 10485760 | ログファイルの最大サイズ（バイト、デフォルト 10MB） |
 | `LOG_BACKUP_COUNT` | 7 | 圧縮済みログ（`.gz`）を残す世代数。再起動1回・ローテーション1回でそれぞれ1世代増える。`0` なら世代数では削除しない |
 | `LOG_KEEP_DAYS` | 0 | 圧縮済みログを残す日数。1以上なら日数で削除し、`LOG_BACKUP_COUNT` は見ない。履歴（地震情報・EEW・通知）はログから復元するため、長く残したいときはこちらを設定する（例: 30） |
-| `LOG_DUPLICATE_THRESHOLD` | 60 | 同一メッセージの重複抑制時間（秒）。ERROR 以上は常に出力 |
+| `LOG_DUPLICATE_THRESHOLD` | 60 | 同一メッセージの重複抑制時間（秒）。ERROR 以上と読み上げの経過ログは常に出力 |
 | `LOG_SUPPRESS_HTTP_SUCCESS` | true | aiohttp.access の 2xx 成功ログを抑制 |
 | `KYOSHIN_LOG_LEVEL` | INFO | 強震モニタ・揺れ検知のログだけの最低レベル。`WARNING` で INFO（イベントのマージ・初回通知など）を出さない。他のログには影響しない |
 
