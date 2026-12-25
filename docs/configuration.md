@@ -334,7 +334,7 @@
 | `WATCHDOG_SILENCE_SEC` | 900 | 接続中の P2P から、この秒数のあいだ何も届かなければ管理者へ通知する。0 で無効 |
 | `WATCHDOG_LOOP_LAG_WARN_SEC` | 5.0 | イベントループの遅れがこの秒数を超えたら警告ログを出す。0 で無効 |
 
-`WEB_DASHBOARD_HOST=0.0.0.0` にする場合は、`WEB_DASHBOARD_ALLOWED_IPS` で許可する IP を絞ることを強く推奨する（絞らないと、ネットワークによっては外部から誰でも `/status` 等にアクセスできる）。
+`WEB_DASHBOARD_HOST=0.0.0.0` にしても、`WEB_DASHBOARD_TOKEN`・`WEB_DASHBOARD_ALLOWED_IPS` がどちらも未設定なら、`/health` 以外は他の端末から開けない。他の端末から使う場合はどちらかを設定する。
 
 #### トークン認証（`WEB_DASHBOARD_TOKEN`）
 - ブラウザ: 未ログインで `/dashboard` などを開くと `/login` に移動する。トークンを入力するとセッションクッキーが発行され、7 日間ログイン状態が続く。`/logout` でログアウトできる。

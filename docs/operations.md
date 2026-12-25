@@ -63,9 +63,9 @@ python3 bot.py --audit_deps
 | `GET /health/full` | Wolfx・JMA・P2P（・USGS）の疎通確認（`overall_status`・各 API の `ok`／`latency_ms`／`error`）。30秒キャッシュ。P2P ハブの受信タスクが止まっているときも `overall_status` は `degraded` になる |
 | `GET /metrics` | Prometheus テキスト形式のメトリクス（通知の各段階の所要時間・P2P ハブの状態・イベントループの遅れ・メモリ）。`/health` と違い**認証対象**で、Bearer トークンで scrape できる（下記「監視」） |
 | `GET /status/history` | CPU・メモリ・ディスク・受信件数の推移（`STATUS_HISTORY_INTERVAL` 秒ごと、メモリ上のみ）。`?format=csv` で CSV（UTF-8 BOM付き） |
-| `GET /status/notifications` | 実際に送信した通知の履歴（`?limit=N`。`qtlbot.log` にも記録され再起動後も残る） |
-| `GET /status/quake_history`・`/status/eew_history` | `qtlbot.log` ベースの地震情報・EEW の履歴（座標つき）。EEW は Wolfx 由来のデータを含みうるため、不特定の第三者が取得できる状態にしない（[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) の 3.4） |
-| `GET /quake_map` | 地震情報・EEW の履歴を地図（Leaflet）と表で閲覧（日付・震度で絞り込み。国境・区域データ `GET /status/gis_countries`・`/status/gis_local_areas` を背景に使う。経度は日本を中心に太平洋側へ連続させた座標系（西経30度〜東経330度）で扱い、日付変更線をまたいでも陸地・震源が途切れない。背景データは geometry のみ・座標4桁に丸めて gzip し、プロセス内にキャッシュして配信する） |
+| `GET /status/notifications` | 実際に送信した通知の履歴（EEW を除く。`?limit=N`。`qtlbot.log` にも記録され再起動後も残る） |
+| `GET /status/quake_history` | `qtlbot.log` ベースの地震情報の履歴（座標つき）。EEW の履歴は Web では提供しない（[THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) の 3.4） |
+| `GET /quake_map` | 地震情報の履歴を地図（Leaflet）と表で閲覧（日付・震度で絞り込み。国境・区域データ `GET /status/gis_countries`・`/status/gis_local_areas` を背景に使う。経度は日本を中心に太平洋側へ連続させた座標系（西経30度〜東経330度）で扱い、日付変更線をまたいでも陸地・震源が途切れない。背景データは geometry のみ・座標4桁に丸めて gzip し、プロセス内にキャッシュして配信する） |
 | `GET /logs` | ログの閲覧画面（ファイル一覧・末尾N件・レベルとキーワードで絞り込み・`.gz` のダウンロード）。Webhook URL・トークンらしき文字列は伏せ字にして表示する |
 | `GET /status/logs`・`/status/logs/view?file=&tail=&level=&q=` | 上の画面が使う JSON。`file` は一覧にあるファイル名との完全一致のみ（パスは入力から組み立てない） |
 | `GET /logs/download?file=` | 圧縮済み（`.gz`）ログのダウンロード。伏せ字にはしない（元のファイルそのもの）。現在のログ・圧縮待ちは対象外 |
@@ -94,6 +94,7 @@ curl http://localhost:8080/health/full | jq
 - **実行できるものを配信しない**: PHP 等のサーバー側スクリプトの実行機構・アップロード機能は存在しない。Bot が返すのは、許可リストのファイルのバイト列と JSON のみ。シンボリックリンクも辿らない。
 - **全レスポンスにセキュリティヘッダー**: CSP（`script-src 'self'`・インラインスクリプト禁止・外部接続禁止・フレーム埋め込み禁止）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer` 等。404・認証失敗・想定外の例外（汎用の 500。内部情報は返さない）にも付き、`Server` ヘッダーでライブラリの版も出さない。
 - **XSS 対策**: 外部から受け取った文字列（震源地名・通知タイトル・気象庁のコメント等）は HTML 文字列にせず、DOM API（テキストノード）で表示する。さらに CSP により、万一インラインスクリプトが注入されても実行されない。
+- **未設定時の制限**: `WEB_DASHBOARD_TOKEN` と `WEB_DASHBOARD_ALLOWED_IPS` の両方が未設定なら、`/health` 以外は同じマシンからの接続だけを許可する（同じマシンのリバースプロキシを通すと制限が効かないため、その場合はトークンを設定する）。ログ閲覧では EEW の記録行を表示しない（`.gz` のダウンロードは元のファイルのまま）。
 - **認証**: `WEB_DASHBOARD_TOKEN`・`WEB_DASHBOARD_ALLOWED_IPS` は、画面・`/assets/*`・JSON のすべてに同じように効く。ダッシュボードの内容に `.env`・トークン・Webhook URL は含まれない（実際にサーバーを起動して確認するテスト `tests/test_dashboard_security.py` あり）。
 - **総当たり対策**: 同一IPからの認証失敗が5回続くと5分間ブロック（429）する。`/login` のフォームに加え、`Authorization: Bearer` ヘッダーでの失敗も同じ回数に数える（ブロック中は正しいトークンでも通らない。成功すると回数はリセットされる）。Cookie によるブラウザの通常アクセスは数えない。
 - **起動前の確認**: `python3 bot.py --doctor` が `web/` のファイル不足やダッシュボードの公開設定（外部公開なのに認証なし等）を警告する。
@@ -119,7 +120,7 @@ curl http://localhost:8080/health/full | jq
 | `/qtl_maintenance end` | スラッシュ | 管理者のみ | メンテナンスモードを手動で解除し、リクエストを再開する（実行者本人にのみ表示） |
 | `/qtl_maintenance status` | スラッシュ | 管理者のみ | メンテナンスモードの状態（終了予定・残り時間・開始した利用者）を表示（実行者本人にのみ表示） |
 
-履歴は `qtlbot.log*` から復元する（Web ダッシュボードの `/status/quake_history`・`/status/eew_history` と同じデータ）。
+履歴は `qtlbot.log*` から復元する（Web ダッシュボードの `/status/quake_history` と、ログに記録した EEW の履歴）。
 
 表示内容: システムリソース／EEW 状態／各 API の受信状況／タスク稼働状態／通知先チャンネルマッピング／フィルター設定。
 

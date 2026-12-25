@@ -82,6 +82,8 @@ from core import webhook_notify
 from core.dashboard_auth import DashboardAuth, MIN_RECOMMENDED_TOKEN_LENGTH
 from core.cog_utils import get_cog_attr
 from core.notification_log import load_notification_history
+from core.web_access import is_loopback
+from core.attribution import WOLFX_ATTRIBUTION
 from core.error_notify_handler import AdminErrorLogHandler, SKIP_ATTR
 from core.error_notify_queue import PendingErrorQueue, build_flush_text, is_network_error
 from core.gateway_history import GatewayHistory
@@ -257,7 +259,7 @@ class SystemCog(commands.Cog):
         self.last_quake_history_scan_time: datetime | None = None
 
         # -- EEW履歴（qtlbot.logスキャン）キャッシュ --
-        # /status/eew_history, /quake_map（EEW種別選択時）用。
+        # /qtl_status の EEW 履歴用（Web からは返さない）。
         # 考え方は quake_history_cache と同じ（core/eew_history_log.py参照）。
         self.eew_history_cache: list[dict] | None = None
         self.last_eew_history_scan_time: datetime | None = None
@@ -851,6 +853,7 @@ class SystemCog(commands.Cog):
             f"P2P EEW (警報専用・常時): {p2p_status}",
         ]
         embed.add_field(name="EEW", value="\n".join(eew_lines), inline=False)
+        embed.set_footer(text=WOLFX_ATTRIBUTION)
 
         # -- API 受信状況 --
         # 【2026-08-04 修正】quake/tsunami/long_period/tsunami_obs/
@@ -1192,7 +1195,7 @@ class SystemCog(commands.Cog):
             lines = [format_quake_line(display_record(r), INT_MAP) for r in records[:count]]
             title = f"地震情報の履歴（直近{len(lines)}件）"
         embed = discord.Embed(title=title, description=join_lines(lines), color=0x3098BD)
-        embed.set_footer(text="qtlbot.log から復元")
+        embed.set_footer(text=f"qtlbot.log から復元\n{WOLFX_ATTRIBUTION}" if kind == "eew" else "qtlbot.log から復元")
         return embed
 
     # ===============================
@@ -1305,6 +1308,16 @@ class SystemCog(commands.Cog):
                     logger.warning(f"Web Dashboard: 許可されていないIPからのアクセスを拒否しました: {client_ip_str}")
                     return web.json_response({"error": "forbidden"}, status=403)
 
+            # 認証も IP 制限も無いときは、同じマシンからの接続だけを許可する（/health を除く）
+            elif not dashboard_auth and request.path != "/health":
+                peername = request.transport.get_extra_info("peername") if request.transport else None
+                if not is_loopback(peername[0] if peername else request.remote):
+                    return web.json_response(
+                        {"error": "forbidden",
+                         "hint": "set WEB_DASHBOARD_TOKEN or WEB_DASHBOARD_ALLOWED_IPS"},
+                        status=403,
+                    )
+
             return await handler(request)
 
         # トークン認証（WEB_DASHBOARD_TOKEN が設定されている場合のみ）。
@@ -1364,7 +1377,6 @@ class SystemCog(commands.Cog):
                         "ws_status": wolfx_ws_status,
                         "heartbeat_elapsed_sec": wolfx_hb_elapsed,
                         "heartbeat_timeout_sec": WOLFX_HEARTBEAT_TIMEOUT,
-                        "last_eew_id": self._eew_attr("last_eew_event_id"),
                         **_api_info("wolfx"),
                     },
                     "p2p_eew": {
@@ -1501,10 +1513,6 @@ class SystemCog(commands.Cog):
                     # ウォッチドッグ（イベントループの遅れ・P2P 沈黙の警告状態）。無効なら null
                     "watchdog": self._watchdog_snapshot(),
                     # 後方互換フィールド
-                    "last_eew": {
-                        "event_id": self._eew_attr("last_eew_event_id"),
-                        "timestamp": last_recv.get("wolfx").isoformat() if last_recv.get("wolfx") else None,
-                    },
                     "volcano_monitoring": {
                         "last_event_id": last_volcano_event_id,
                         "last_recv_time": last_volcano_recv_time.isoformat() if last_volcano_recv_time else None,
@@ -1605,7 +1613,9 @@ class SystemCog(commands.Cog):
                 except ValueError:
                     pass
             # 【修正】qtlbot.log* の全件スキャン（同期I/O）でイベントループを止めない（EEW 通知の遅延防止）
-            notifications = (await asyncio.to_thread(self._get_notification_history_cached, limit))[:limit]
+            notifications = await asyncio.to_thread(self._get_notification_history_cached, limit)
+            # EEW は Web から返さない（Wolfx 由来のデータを、機械で取得できる形で公開しない）
+            notifications = [n for n in notifications if n.get("kind") != "EEW"][:limit]
             return web.json_response({
                 "count": len(notifications),
                 "notifications": notifications,
@@ -1637,27 +1647,6 @@ class SystemCog(commands.Cog):
             return web.json_response({
                 "count": len(records),
                 "records": [display_record(r) for r in records],
-            })
-
-        async def eew_history_handler(request):
-            """
-            GET /status/eew_history - EEWの履歴（qtlbot.log*から復元）。
-            quake_history_handler と同じ考え方。core/eew_history_log.py参照。
-            同一EventIDは最新の報（Serialが最大のもの）に統合済み。
-            """
-            limit_raw = request.query.get("limit")
-            limit = QUAKE_HISTORY_DEFAULT_LIMIT
-            if limit_raw is not None:
-                try:
-                    limit = max(1, int(limit_raw))
-                except ValueError:
-                    pass
-
-            # 【修正】同期スキャンをワーカースレッドで実行（イベントループのブロック防止）
-            records = (await asyncio.to_thread(self._get_eew_history_cached, limit))[:limit]
-            return web.json_response({
-                "count": len(records),
-                "records": [display_eew_record(r) for r in records],
             })
 
         async def gis_local_areas_handler(request):
@@ -1787,7 +1776,8 @@ class SystemCog(commands.Cog):
                 return web.json_response({"error": "unknown level"}, status=400)
             async with _log_read_sem:
                 result = await asyncio.to_thread(
-                    read_entries, target.path, tail, level, request.query.get("q", "")
+                    read_entries, target.path, tail, level, request.query.get("q", ""),
+                    hide_eew_records=True,
                 )
             result["file"] = target.name
             return web.json_response(result, headers={"Cache-Control": "no-store"})
@@ -1823,7 +1813,6 @@ class SystemCog(commands.Cog):
             self._web_app.router.add_get("/status/history", history_handler)
             self._web_app.router.add_get("/status/notifications", notifications_handler)
             self._web_app.router.add_get("/status/quake_history", quake_history_handler)
-            self._web_app.router.add_get("/status/eew_history", eew_history_handler)
             self._web_app.router.add_get("/status/logs", logs_list_handler)
             self._web_app.router.add_get("/status/logs/view", logs_view_handler)
             self._web_app.router.add_get("/logs/download", logs_download_handler)
@@ -1859,10 +1848,9 @@ class SystemCog(commands.Cog):
             )
             if host == "0.0.0.0" and not allowed_ips and not dashboard_auth:  # nosec B104 - バインドではなく、全アドレス指定への警告判定
                 logger.warning(
-                    "Web Dashboard が 0.0.0.0（全アドレス）にバインドされ、"
-                    "かつ WEB_DASHBOARD_ALLOWED_IPS・WEB_DASHBOARD_TOKEN も未設定です。"
-                    "ネットワーク環境によっては外部から誰でもアクセスできる状態です。"
-                    "必要に応じていずれかの設定を推奨します。"
+                    "Web Dashboard: WEB_DASHBOARD_ALLOWED_IPS・WEB_DASHBOARD_TOKEN が未設定のため、"
+                    "他の端末からのアクセスは拒否します（/health を除く）。"
+                    "他の端末から使う場合はどちらかを設定してください。"
                 )
         except OSError as e:
             # [Errno 98] Address already in use 等。ポートが既に使用中の

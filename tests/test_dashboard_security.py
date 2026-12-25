@@ -54,7 +54,7 @@ async def _stop(cog):
 _PATHS = [
     "/dashboard", "/quake_map", "/assets/js/common.js", "/assets/css/common.css", "/assets/vendor/leaflet.js",
     "/health", "/status", "/status/history", "/status/notifications", "/status/quake_history",
-    "/status/eew_history", "/status/gis_countries", "/status/gis_local_areas",
+    "/status/gis_countries", "/status/gis_local_areas",
     "/.env", "/.env.yomiage", "/assets/../.env", "/assets/%2e%2e/.env", "/bot.py", "/web/", "/nothing",
 ]
 
@@ -120,6 +120,23 @@ def test_token_auth_also_protects_static_files(monkeypatch):
                     assert r.status == 200
                     csp = r.headers["Content-Security-Policy"]
                     assert "script" not in csp and "form-action 'self'" in csp
+        finally:
+            await _stop(cog)
+
+    asyncio.run(run())
+
+
+def test_without_auth_only_loopback_is_served(monkeypatch):
+    async def run():
+        cog, base = await _serve(monkeypatch)
+        try:
+            monkeypatch.setattr(system_mod, "is_loopback", lambda ip: False)   # 別の端末を装う
+            async with aiohttp.ClientSession() as session:
+                for path in ("/status", "/status/notifications", "/dashboard", "/metrics"):
+                    async with session.get(base + path) as res:
+                        assert res.status == 403, path
+                async with session.get(base + "/health") as res:
+                    assert res.status == 200
         finally:
             await _stop(cog)
 

@@ -423,7 +423,7 @@ def test_eew_hook_calls_subscribe_cog_before_building_notification(monkeypatch):
     cog.recent_eews_max_size = cog._eew_state_max_size = 10
     data = {"EventID": "E1", "Serial": 1}
     try:
-        _run(cog.notify_eew(data, source="wolfx"))
+        _run(cog.notify_eew(data, source="p2p_eew"))
     except _Stop:
         pass
     except Exception:
@@ -431,15 +431,20 @@ def test_eew_hook_calls_subscribe_cog_before_building_notification(monkeypatch):
     assert rec.calls and rec.calls[0][0] == "eew" and rec.calls[0][1] == (data, "CH")
     rec.calls.clear()
     try:
-        _run(cog.notify_eew({**data, "isTraining": True}))
+        _run(cog.notify_eew({**data, "isTraining": True}, source="p2p_eew"))
     except Exception:
         pass
     assert rec.calls == []                                           # 訓練報は購読通知しない
     try:
-        _run(cog.notify_eew(data, is_test=True))
+        _run(cog.notify_eew(data, is_test=True, source="p2p_eew"))
     except Exception:
         pass
     assert rec.calls == []                                           # テスト通知も対象外
+    try:
+        _run(cog.notify_eew(data, source="wolfx"))
+    except Exception:
+        pass
+    assert rec.calls == []                       # Wolfx 由来は購読の仕組みで配信しない
 
 
 # ---------- スラッシュコマンドの登録（Discord に送る定義が正しいこと） ----------

@@ -65,7 +65,7 @@ P2P地震情報 WebSocket が使えないときに、地震情報（震度速報
 - **コマンド**（サーバー内で実行。応答は本人にだけ見える）: `/qtl_notify add`（都道府県を追加。最大10件。「岩手」「岩手県」のどちらでも可）・`remove`・`set`（最小震度・通知方法・対象の情報）・`show`・`test`（自分に DM のテスト通知）・`off`（購読をやめて設定を削除）。既定は「最小震度＝震度4・通知方法＝DM・対象＝地震情報と EEW の両方」。
 - **対象と判定**:
   - 地震情報: 震度速報・震度に関する情報（`ScalePrompt` / `ScaleAndDestination` / `DetailScale`）。各地点の都道府県が購読地域で、震度が最小震度以上のとき。
-  - EEW: 警報の予想地域（`WarnArea`）があれば、その予想震度で判定する。`WarnArea` が無い予報は、震央地名から分かる都道府県が購読地域で、予想最大震度が最小震度以上のときだけ対象（沖合など都道府県を特定できない震央の予報は対象外）。訓練報・テスト通知は対象外。
+  - EEW: **P2P地震情報の警報（code=556）だけ**が対象（Wolfx の利用規約に合わせ、Wolfx 由来の EEW は購読で配信しない。予報は購読通知されない）。警報の予想地域（`WarnArea`）の予想震度で判定する。訓練報・テスト通知は対象外。
   - 津波情報・火山情報などは対象外。
 - **重複防止**: 同じ地震・同じ EEW イベントは、震度（EEW は警報の発表も）が前回の通知より上がったときだけ再通知する。EEW がキャンセルされたときは、通知済みで DM を選んでいる人にだけ DM でキャンセルを伝える。
 - **通知方法**: `dm`（本人だけに届く。既定）・`mention`・`both`。メンションは、最後にコマンドを実行したサーバーの通知チャンネルにだけ行い（地震情報は本体の通知が送られたときのみ）、対象ユーザーだけを許可する（`@everyone`・ロールは不可）。1通あたり最大60人まで入れ、超えれば分割する。設定時に「そのチャンネルを見られる他の人にも、その地域・震度の通知を希望していることが分かる」旨を本人へ表示する。
@@ -113,4 +113,4 @@ JMA の `list.json` 等をポーリングする処理は、起動直後の最初
 - **週間／月間ダイジェスト**: `DIGEST_ENABLED=true` で、先週／先月の通知件数を指定の曜日・時刻（または毎月1日）に投稿する。
 - **日次・週次の地震サマリー**: `QUAKE_SUMMARY_DAILY_ENABLE` / `QUAKE_SUMMARY_WEEKLY_ENABLE` で、前日（または直前7日）の地震の中身を要約して投稿する（国内の地震の件数・最大震度・最大M・震度別件数・主な地震・津波注意報以上を伴った地震・遠地地震の件数。週次は日別の推移も）。集計元は `qtlbot.log` の `QUAKE_RECORD_V1`（`core/quake_history_log.py`）で、**QTL_Bot が通知した地震のみ**が対象。ログのローテーションで集計期間のログが残っていない場合は、Embed の末尾にその旨を注記する。上のダイジェスト（通知種別ごとの件数）とは独立して動く。1つの地震の複数回の通知（震度速報→震源→各地の震度）は発生時刻でまとめて1件に数える。Bot が投稿時刻に停止していた回は投稿しない。
 - **APM（Mackerel 連携、既定無効）**: `APM_ENABLED=true` で OpenTelemetry（OTLP）経由で aiohttp の全 HTTP リクエストをトレースする。想定内の `TimeoutError`／`CancelledError` はエラー扱いにしない。実際のエンドポイント・ヘッダー名は [Mackerel 公式ドキュメント](https://mackerel.io/ja/docs/entry/tracing/installations/python)で必ず確認すること。
-- **通知履歴**: 地震情報・EEW・通知履歴は `qtlbot.log` に機械可読な1行（`QUAKE_RECORD_V1`／`EEW_RECORD_V1`／`NOTIF_RECORD_V1`）として記録し、再起動後も `GET /status/quake_history`・`/status/eew_history`・`/status/notifications`・`/quake_map` から閲覧できる（圧縮済みログを含め、`LOG_KEEP_DAYS` 日分または `LOG_BACKUP_COUNT` 世代分）。記録前の過去分は `python3 bot.py --backfill_quake_history` で P2P API から遡って補完できる。
+- **通知履歴**: 地震情報・EEW・通知履歴は `qtlbot.log` に機械可読な1行（`QUAKE_RECORD_V1`／`EEW_RECORD_V1`／`NOTIF_RECORD_V1`）として記録し、再起動後も `GET /status/quake_history`・`/status/notifications`・`/quake_map` から閲覧できる（EEW は Web からは返さない。`/qtl_status` の履歴では確認できる）（圧縮済みログを含め、`LOG_KEEP_DAYS` 日分または `LOG_BACKUP_COUNT` 世代分）。記録前の過去分は `python3 bot.py --backfill_quake_history` で P2P API から遡って補完できる。

@@ -102,12 +102,18 @@ def _iter_entries(path: str):
         yield cur_time, cur_level, cur_lines
 
 
+def _is_eew_record(text: str) -> bool:
+    """機械可読な EEW の記録行（Web の閲覧では返さない）。"""
+    return "EEW_RECORD_V1" in text or ("NOTIF_RECORD_V1" in text and '"kind": "EEW"' in text)
+
+
 def read_entries(
     path: str,
     tail: int = 200,
     min_level: int | None = None,
     keyword: str | None = None,
     mask: bool = True,
+    hide_eew_records: bool = False,
 ) -> dict:
     """
     path のログの末尾 tail 件（古い→新しい順）を返す。
@@ -131,6 +137,8 @@ def read_entries(
         if min_level is not None and LEVELS.get(lv, 0) < min_level:
             continue
         text = "\n".join(lines)
+        if hide_eew_records and _is_eew_record(text):
+            continue
         if kw and kw not in text.lower():            # 先に安い判定（伏せ字処理は一致したものだけ）
             continue
         matched += 1

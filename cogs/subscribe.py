@@ -201,7 +201,7 @@ class SubscribeCog(commands.Cog):
     @app_commands.describe(
         min_scale="この震度以上のときに通知します",
         mode="通知方法（DM は本人だけに届きます。メンションは他の人にも見えます）",
-        eew="緊急地震速報（予報・警報）を通知するか",
+        eew="緊急地震速報（警報）を通知するか",
         quake="地震情報（震度速報・震度に関する情報）を通知するか",
     )
     @app_commands.choices(

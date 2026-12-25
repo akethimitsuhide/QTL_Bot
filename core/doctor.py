@@ -348,8 +348,8 @@ def check_features(base_dir: str, env: dict[str, str]) -> list[Check]:
         exposed = host not in ("127.0.0.1", "localhost", "::1")
         if exposed and not (env.get("WEB_DASHBOARD_TOKEN") or "").strip() \
                 and not (env.get("WEB_DASHBOARD_ALLOWED_IPS") or "").strip():
-            checks.append(Check(WARN, f"ダッシュボードが {host} で公開され、認証も接続元制限もありません",
-                                "同じネットワークの誰でも見られます。WEB_DASHBOARD_TOKEN または WEB_DASHBOARD_ALLOWED_IPS を設定してください"))
+            checks.append(Check(WARN, f"ダッシュボードが {host} で待ち受けていますが、認証も接続元制限もありません",
+                                "他の端末からは開けません（/health を除く）。使う場合は WEB_DASHBOARD_TOKEN または WEB_DASHBOARD_ALLOWED_IPS を設定してください"))
     else:
         checks.append(Check(INFO, "Web ダッシュボード: 無効です（WEB_DASHBOARD_ENABLED=false）"))
     return checks

@@ -21,11 +21,6 @@
       subtitle: 'P2P地震情報（地震情報）の通知履歴。qtlbot.log（ローテーション含む）から復元しています。この記録形式を導入する前に発生した地震は含まれません。',
       emptyMessage: '該当する地震情報がありません',
     },
-    eew: {
-      label: 'EEW（緊急地震速報）', endpoint: '/status/eew_history',
-      subtitle: '緊急地震速報（Wolfx/P2P由来）の通知履歴。同一の地震は最終報（またはその時点での最新の報）に統合して表示しています。qtlbot.log（ローテーション含む）から復元しています。この記録形式を導入する前のEEWは含まれません。',
-      emptyMessage: '該当するEEWがありません',
-    },
   };
   var currentType = 'quake';
   var allRecords = [], lastFiltered = [], markers = [];
@@ -105,9 +100,6 @@
       '最大震度: ' + scaleLabel(r.max_scale) +
       (r.magnitude && r.magnitude > 0 ? ' / M' + r.magnitude : '') +
       (r.depth != null && r.depth >= 0 ? ' / 深さ約' + r.depth + 'km' : '')];
-    if (currentType === 'eew') {
-      lines.push(h('br'), (r.is_final ? '最終報' : '予報中（第' + r.serial + '報）') + (r.is_warn ? ' / 警報' : ' / 予報'));
-    }
     return h('div', null, lines);     // 文字列はテキストノードになる（HTML として解釈されない）
   }
 
@@ -137,9 +129,8 @@
     var el = $('tableContent');
     $('tableTitle').textContent = '履歴一覧（' + records.length + '件）';
     if (records.length === 0) { QTL.setContent(el, QTL.messageBox('notif-empty', TYPE_CONFIG[currentType].emptyMessage)); return; }
-    var eew = currentType === 'eew';
     var head = h('tr', null, [h('th', { text: '発生時刻' }), h('th', { text: '震源地' }), h('th', { text: '最大震度' }),
-      h('th', { text: 'M' }), h('th', { class: 'hide-sm', text: '深さ' }), eew ? h('th', { text: '状態' }) : null]);
+      h('th', { text: 'M' }), h('th', { class: 'hide-sm', text: '深さ' })]);
     var rows = records.map(function (r) {
       var depthText = (r.depth != null && r.depth >= 0) ? (r.depth === 0 ? 'ごく浅い' : r.depth + 'km') : '-';
       var magText = (r.magnitude != null && r.magnitude > 0) ? String(r.magnitude) : '-';
@@ -151,7 +142,6 @@
         h('td', null, badge),
         h('td', { class: 'nowrap', text: magText }),
         h('td', { class: 'hide-sm nowrap', text: depthText }),
-        eew ? h('td', { text: (r.is_final ? '最終報' : '第' + r.serial + '報') + (r.is_warn ? '・警報' : '・予報') }) : null,
       ]);
       if (r.latitude != null && r.longitude != null) {       // 行クリックで地図を該当地点へフォーカスする
         row.addEventListener('click', function () { map.setView([r.latitude, normLon(r.longitude)], 9); });
@@ -228,7 +218,6 @@
     }
   }
 
-  $('typeSelect').addEventListener('change', function (ev) { currentType = ev.target.value; loadAndRender(); });
   $('scaleFilter').addEventListener('change', applyFilter);
   $('dateFrom').addEventListener('change', applyFilter);
   $('dateTo').addEventListener('change', applyFilter);

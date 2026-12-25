@@ -66,6 +66,7 @@ from core.helpers import (
 )
 from core.audio import AudioClientMixin
 from core.notification_log import record_notification
+from core.attribution import WOLFX_ATTRIBUTION
 from core.delivery_stats import record_delivery
 from core.metrics import NotifyTimer
 from core.eew_history_log import build_eew_record, format_eew_record_log_line
@@ -102,6 +103,18 @@ _YOMI = TemplateSet(
     },
     warn=logger.warning,
 )
+
+
+def _set_eew_footer(embed: discord.Embed, source: str, is_test: bool) -> None:
+    """Wolfx 由来の入手元表示と、テスト通知の注記をフッターに付ける。"""
+    notes = []
+    if source == "wolfx":
+        notes.append(WOLFX_ATTRIBUTION)
+    if is_test:
+        notes.append("※これはテスト通知です。")
+    if notes:
+        embed.set_footer(text="\n".join(notes))
+
 
 class EewCog(commands.Cog, AudioClientMixin):
     """緊急地震速報（EEW）を扱う Cog。"""
@@ -460,7 +473,9 @@ class EewCog(commands.Cog, AudioClientMixin):
 
         # 購読通知（/qtl_notify）。速報性を優先し、Embed・地図の生成より前に別タスクで始める。
         # 訓練報・テスト通知は対象外。SubscribeCog が無効・未登録なら何もしない。
-        if not is_test and not data.get("isTraining"):
+        # Wolfx 由来の情報は購読の仕組みで配信しない（利用規約の「独立した配信サービス」対策）。
+        # 購読へ渡すのは、P2P地震情報から独自に取得した EEW（警報）だけ。
+        if source == "p2p_eew" and not is_test and not data.get("isTraining"):
             try:
                 _sub_cog = self.bot.get_cog("SubscribeCog")
                 if _sub_cog is not None:
@@ -532,8 +547,7 @@ class EewCog(commands.Cog, AudioClientMixin):
                 # P2P地震情報のキャンセル報は発生時刻を含まない（"不明"になる）ため、その場合は省く
                 origin_line = f"**発生時刻： {origin_time}**\n" if origin_time != "不明" else ""
                 embed.description = f"{origin_line}先程の緊急地震速報はキャンセルされました。"
-                if is_test:
-                    embed.set_footer(text="※これはテスト通知です。")
+                _set_eew_footer(embed, source, is_test)
 
                 # 【2026-10-27追加】同じEventIDの直近の報（キャンセル報の直前に発表された報）の
                 # 震源要素で、震源のバツ印（PLUM法はドーナツ）だけの地図を描画する。
@@ -578,6 +592,7 @@ class EewCog(commands.Cog, AudioClientMixin):
             summary_embed = None   # 複数EEW中のまとめ Embed（本体 Embed の前に送る）
             if len(self.recent_eews) > 1:
                 embed_summary = discord.Embed(title="複数の緊急地震速報が発表されています", color=0xFF0000, timestamp=datetime.now())
+                embed_summary.set_footer(text=WOLFX_ATTRIBUTION)
                 summary_desc = ""
                 sorted_eews = sorted(self.recent_eews.items(), key=lambda x: x[1][1])
                 merged_warn_regions = set()
@@ -735,8 +750,7 @@ class EewCog(commands.Cog, AudioClientMixin):
             )
 
             embed.description = description
-            if is_test:
-                embed.set_footer(text="※これはテスト通知です。")
+            _set_eew_footer(embed, source, is_test)
 
             # ── GIS地図描画（試験導入、2026-09-13〜） ──
             # isWarn（警報）の場合は発表地域（cumulative_warn_areas。
@@ -854,8 +868,8 @@ class EewCog(commands.Cog, AudioClientMixin):
             if not is_test:
                 record_delivery(True, "EEW")
                 record_notification("EEW", title, hypo if isinstance(hypo, str) else "")
-                # 【2026-09-09 追加】Web Dashboardの地図・表での履歴閲覧
-                # （/quake_map, /status/eew_history）向けに、record_notification
+                # 【2026-09-09 追加】EEW の履歴閲覧
+                # （/qtl_status の EEW 履歴）向けに、record_notification
                 # とは別に、緯度経度等を含む機械可読な1行をqtlbot.logへ
                 # 追記する。詳細はcore/eew_history_log.py参照。
                 # is_cancel（キャンセル報）はbuild_eew_record側でNoneを
