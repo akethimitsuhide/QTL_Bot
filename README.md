@@ -273,6 +273,16 @@ QTL_Bot/
 
 ---
 
+## データの出典表示（運用者向け）
+
+自分以外の人が通知やダッシュボードを見る場合は、[Wolfx Project 利用規約](https://wolfx.jp/legal/terms)により、データの入手元の表示が必要です。Bot は通知に自動では表示しないため、通知チャンネルの説明やピン留めなど、利用者がすぐ確認できる場所に載せてください。文例:
+
+> 緊急地震速報のデータ入手元: Wolfx Project（https://wolfx.jp）。発表: 気象庁。本 Bot が加工して表示しています。
+
+自分や家族以外に `/qtl_notify` の購読通知やダッシュボードを使わせる場合は、事前の許諾が必要になる可能性があります。詳しくは [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) の 3.4 を確認してください。
+
+---
+
 ## ライセンス
 
 QTL_Bot 本体は [MIT License](LICENSE) です。
@@ -290,4 +300,4 @@ QTL_Bot 本体は [MIT License](LICENSE) です。
 
 ---
 
-**最終更新**: 2026-12-19　**対応 Python**: 3.11+
+**最終更新**: 2026-12-25　**対応 Python**: 3.11+
